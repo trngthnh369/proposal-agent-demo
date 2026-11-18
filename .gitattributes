@@ -1,0 +1,6 @@
+* text=auto
+*.sh text eol=lf
+*.py text eol=lf
+scripts/hooks/* text eol=lf
+data/** text eol=lf
+eval/** text eol=lf

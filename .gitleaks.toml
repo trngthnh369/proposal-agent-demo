@@ -1,0 +1,17 @@
+# Gitleaks config: the default rule set plus key formats it does not cover.
+title = "proposal-agent-demo"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "openrouter-api-key"
+description = "OpenRouter API key (sk-or-v1- followed by 64 hex characters)"
+regex = '''sk-or-v1-[0-9a-f]{64}'''
+keywords = ["sk-or-v1-"]
+
+[[rules]]
+id = "langsmith-api-key"
+description = "LangSmith API key (lsv2_pt_, lsv2_sk_ or lsv2_tr_ prefix, or the older ls__ prefix)"
+regex = '''\b(?:lsv2_(?:pt|sk|tr)_[A-Za-z0-9_]{20,}|ls__[A-Za-z0-9]{20,})\b'''
+keywords = ["lsv2_", "ls__"]

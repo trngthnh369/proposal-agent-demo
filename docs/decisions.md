@@ -1,0 +1,124 @@
+# Design decisions
+
+Architecture decision records for the proposal agent demo.
+Evidence comes from the P0 spikes under `spikes/` (run `cd spikes && uv run pytest -v -rs`).
+Status values: Accepted (evidence in hand), Proposed (waiting for a live check).
+
+## Recorded versions (P0, 2026-11-18)
+
+| Package | Version | Note |
+|---|---|---|
+| Python | 3.13 | crewai requires `<3.14` |
+| langgraph | 1.2.22 | |
+| langgraph-checkpoint-postgres | 3.2.1 | |
+| crewai | 1.15.41 | requires `openai>=2.30,<3` |
+| anthropic | 2.10.0 | |
+| openai | 2.54.0 | held below 3.x by crewai (3.54.0 is current) |
+| psycopg | 3.3.9 | with `binary` and `pool` extras |
+| fastapi | 0.163.2 | |
+
+`spikes/test_spike1_dependencies.py` fails if an upgrade drops below these versions, or when crewai lifts its openai cap.
+
+## ADR-001 LangGraph orchestrates; CrewAI is an alternative drafter
+
+Status: Accepted.
+
+Context: the brief asks for LangGraph or CrewAI with a justification, a human approval step, and code quality gates around the model output.
+
+Decision: LangGraph owns the run: intake, retrieval, drafting, validation with bounded retries, gates, the review interrupt, edits and delivery.
+CrewAI appears only as a second implementation of the `draft` step (an estimator agent and a reviewer agent), behind the same schema, gates and review, so the eval can compare the two drafters on equal terms.
+
+Why:
+- The run needs explicit, testable control flow (retry limits, two gate tiers, a review loop); a state graph expresses that directly, while a crew's control flow lives inside the framework.
+- Human review must survive a process restart.
+  Spike 3 shows `interrupt()` plus `AsyncPostgresSaver` resumes a paused run through a new saver and a newly compiled graph.
+- CrewAI's role-based agents are a fair alternative for the drafting step only, which is where the comparison is informative.
+
+Consequences, from spike 3:
+- On resume the interrupted node runs again from its top; nodes before it do not (`draft` 1 entry, `review` 2 entries).
+  The `review` node must therefore contain nothing but `interrupt()`.
+- The checkpoint exposes `next` (here `("review",)`), `interrupts` (value and id) and `tasks[].name` for a paused thread.
+  An unknown thread id returns `next == ()` and empty values, so the reconciler selects candidate runs from the `runs` table and uses the checkpoint only to decide where each one resumes (CC1).
+
+## ADR-002 Tracing is a local ledger, LangSmith is optional
+
+Status: Accepted (decided in the brainstorm, D3).
+
+Decision: every LLM and embedding call writes one row to a local `llm_calls` table (tokens, cost, latency, requested and response model).
+When `LANGSMITH_API_KEY` is set, graph runs and SDK clients are also traced to LangSmith.
+
+Why: the demo must start with one `docker compose up` and run free with no keys.
+A self-hosted Langfuse v3 needs about six more services (web, worker, Postgres, Redis, ClickHouse, object storage).
+The ledger is also the source of truth for the eval's cost and latency numbers, which must not depend on an external service.
+
+## ADR-003 Embedding model and dimension
+
+Status: Proposed - waiting for the live call in spike 4.
+
+Decision so far: embeddings go through OpenRouter (`POST https://openrouter.ai/api/v1/embeddings`), with one pinned model used in both mock and live mode.
+The candidate model is `openai/text-embedding-3-small`.
+The vector dimension is not recorded yet: it will be taken from the live response, not from documentation or memory, and then fixes the pgvector column type.
+
+To close: put `OPENROUTER_API_KEY` in `.env`, run `uv run pytest -v -s -k openrouter` in `spikes/`, and record the printed model and dimension here.
+
+Fallback if OpenRouter cannot serve the model: call the embedding provider directly behind the same small client interface; the cache key already includes the model id.
+
+## ADR-004 CrewAI runs in-process behind a thread bridge
+
+Status: Accepted, with the openai pin below.
+
+Decision: CrewAI runs inside the `api` process.
+A crew runs in a worker thread (`asyncio.to_thread`).
+Its LLM is a `BaseLLM` subclass whose synchronous `call()` submits the request to the async provider on the main event loop with `asyncio.run_coroutine_threadsafe`, and polls the result so it can react to a cancel flag or a per-call timeout (default 120 s, configurable).
+Crew calls therefore use the same async provider protocol as the native drafter, and in the backend the same ledger wrapper (the spike uses a fake provider that writes the ledger rows itself).
+Agents are built with `max_retry_limit=0`, because retries belong to the graph's `validate` step.
+
+Evidence (spike 2, `spikes/test_spike2_crew_bridge.py`, real Postgres ledger):
+- One ledger row per LLM call; a concurrent coroutine keeps ticking while the crew runs, so the loop is not blocked.
+- A cancel flag set between calls raises `CrewCancelledError` at the next `call()`, and it propagates out of `kickoff()`.
+- A cancel flag set during a call abandons it within the poll interval: the provider coroutine is cancelled and `call()` raises only after that coroutine has finished, so once `call()` raises nothing from that call is still running and no row can arrive later.
+  In the test the cancel lands before the provider's insert, so no row was written at all.
+  The same holds for a per-call timeout, which raises `TimeoutError` out of `kickoff()`.
+  Consequence for the backend: the ledger wrapper must record a cancelled or timed-out call itself (for example a row with status `cancelled` written in a `finally` block), because the provider never returns.
+- With CrewAI's default `max_retry_limit=2`, an agent re-runs the whole task after any exception (a provider error was called 3 times); with `max_retry_limit=0` it is called once and the error propagates.
+  CrewAI's separate rate-limit wrapper around `call()` retries only throttling errors.
+- `max_iter` bounds a crew that never produces a usable answer: between 3 and `2 * (max_iter + 1)` calls for 2 tasks were asserted (8 observed with `max_iter=3`).
+- An empty reply raises `EmptyLLMResponseError`.
+- Telemetry is off with `CREWAI_DISABLE_TELEMETRY=true`, `OTEL_SDK_DISABLED=true` and `CREWAI_TRACING_ENABLED=false`.
+  A guard on `socket.connect` and `connect_ex` records any non-local connection and fails the test at teardown; none was recorded (it covers Python sockets, not libpq).
+
+Text format the crew parser needs (agents without tools; asserted in `test_prompt_format_and_stop_sequence_sent_by_crewai`):
+- CrewAI sends a system message starting "You are <role>." and a user message ending with "Provide your complete response:".
+- A plain text reply is accepted as the final answer; the ReAct `Thought/Action/Final Answer` format is not required when the agent has no tools.
+- The stop sequence passed to the LLM is `["\nObservation:"]`.
+- The mock composer for the crew drafter (P7) therefore returns plain text; the final crew output is then parsed into the LLM-facing DTO (ADR-005) and goes through the same `validate` node.
+
+Dependency constraint: crewai 1.15.41 requires `openai<3`, while openai 3.54.0 is the latest release (PyPI, 2026-11-18).
+The backend pins `openai>=2.54,<3`.
+openai 2.54 provides `chat.completions.parse` with JSON-schema structured output, which is all the OpenAI adapter needs.
+
+Fallback: if a needed feature exists only in openai 3.x, move the crew drafter into a `crew-drafter` sidecar behind HTTP, so the `api` image can upgrade openai independently.
+
+## ADR-005 The LLM-facing schema is a separate DTO
+
+Status: Proposed - offline evidence in hand, waiting for one live call per provider in spike 5.
+
+Decision so far: the model is asked for a draft DTO with plain JSON types (money as a number, no bounds, no patterns, every field present, optional values as nullable).
+The domain `Proposal` model is built from the DTO in code: money converted to `Decimal` and rounded half-up to two places, then the domain validators enforce bounds, IDs and cross-references (CC3).
+
+Evidence (offline, `spikes/test_spike5_structured_output.py`; the request body each SDK puts on the wire is captured with a mock HTTP transport):
+- A Pydantic `Decimal` field becomes `anyOf: [number, string with pattern]` in the schema both SDKs send, so the model may answer with either type.
+- The Anthropic SDK (`messages.parse` with `output_format`, merged into `output_config.format`) moves `minimum`, `maximum`, `pattern` and `minItems` above 1 into the field description, so those constraints are hints, not guarantees.
+- The OpenAI SDK's strict schema marks every property required, represents optional fields as `anyOf [type, null]`, and keeps bounds and patterns in the schema.
+- With the DTO, both SDKs send single-typed numeric fields, and the domain validation rejects an out-of-range value (5,000 hours) that the Anthropic schema would not have enforced.
+
+- anthropic 2.x sends requests through `httpx2`, not `httpx`: a custom `http_client` or a mock transport for the Anthropic SDK must be an `httpx2` object (relevant for contract fixtures and LangSmith client wrapping in P8).
+
+To close: put `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` in `.env`, run `uv run pytest -v -s -m live` in `spikes/`, and record here whether both providers accept the DTO with `claude-sonnet-5-5` and the OpenAI default model, and whether OpenAI's server accepts the domain schema's bounds.
+
+## Windows host note
+
+On Windows the default asyncio loop is the `ProactorEventLoop`, which psycopg's async mode rejects (`spikes/test_windows_loop.py`).
+Running the backend directly on a Windows host needs a `SelectorEventLoop` (for example `asyncio.run(main(), loop_factory=asyncio.SelectorEventLoop)` or the matching uvicorn loop setting).
+Inside Docker (Linux) this does not apply.
+The spikes select the loop through the `pytest_asyncio_loop_factories` hook in `spikes/conftest.py`.

@@ -1,0 +1,53 @@
+#!/bin/sh
+# Blocks a commit when staged content contains a secret.
+# Scans every line added in the index with gitleaks: the local binary when installed,
+# otherwise the pinned container image. Any state other than "scanned, no leaks" blocks.
+set -u
+
+GITLEAKS_IMAGE="ghcr.io/gitleaks/gitleaks:v8.28.0"
+LEAKS_EXIT=3
+
+block() {
+  echo "[pre-commit] BLOCKED: $1" >&2
+  [ $# -gt 1 ] && echo "             $2" >&2
+  exit 1
+}
+
+tmp_dir=$(mktemp -d) || block "cannot create a temporary directory"
+trap 'rm -rf "$tmp_dir"' EXIT HUP INT TERM
+
+# The config comes from HEAD (or the index on the first commit), never from the working tree,
+# so a change that weakens the rules cannot weaken the scan of its own commit.
+git show HEAD:.gitleaks.toml >"$tmp_dir/gitleaks.toml" 2>/dev/null ||
+  git show :.gitleaks.toml >"$tmp_dir/gitleaks.toml" 2>/dev/null ||
+  block ".gitleaks.toml is not committed or staged"
+
+# --text: binary files and files marked -diff are scanned too.
+# git honours GIT_INDEX_FILE, which covers "git commit -a" and "git commit <paths>".
+git diff --cached --no-color --no-ext-diff --text -U0 --diff-filter=ACMRT >"$tmp_dir/staged.diff" ||
+  block "git diff failed, so the staged content could not be scanned"
+
+# Added lines plus the "+++ b/<path>" headers, so a finding still names its file.
+grep -a '^+' "$tmp_dir/staged.diff" >"$tmp_dir/added.txt"
+[ -s "$tmp_dir/added.txt" ] || exit 0
+
+if command -v gitleaks >/dev/null 2>&1; then
+  gitleaks stdin --config "$tmp_dir/gitleaks.toml" --exit-code "$LEAKS_EXIT" \
+    --redact --no-banner --log-level warn <"$tmp_dir/added.txt"
+  rc=$?
+elif command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+  GITLEAKS_CONFIG_TOML=$(cat "$tmp_dir/gitleaks.toml")
+  export GITLEAKS_CONFIG_TOML
+  docker run --rm -i -e GITLEAKS_CONFIG_TOML "$GITLEAKS_IMAGE" \
+    stdin --exit-code "$LEAKS_EXIT" --redact --no-banner --log-level warn <"$tmp_dir/added.txt"
+  rc=$?
+else
+  block "no secret scanner available." "Install gitleaks (https://github.com/gitleaks/gitleaks) or start Docker."
+fi
+
+case "$rc" in
+  0) exit 0 ;;
+  "$LEAKS_EXIT") block "gitleaks found a secret in the staged change (value redacted above)." \
+    "Remove it from the change; keys belong in .env only." ;;
+  *) block "the secret scanner failed (exit $rc), so the staged content is not known to be clean." ;;
+esac
