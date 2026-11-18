@@ -251,7 +251,8 @@ def _sku_count(brief: str) -> int | None:
     counts = [
         count
         for match in _SKU.finditer(brief)
-        if (count := _parse_count(match.group(1), match.group(2))) <= MAX_SKU_COUNT
+        # A zero count comes from a malformed separator ("1 000.5"), never from a real catalog.
+        if 0 < (count := _parse_count(match.group(1), match.group(2))) <= MAX_SKU_COUNT
     ]
     return max(counts, default=None)
 

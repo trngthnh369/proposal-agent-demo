@@ -89,6 +89,8 @@ def test_build_using_a_platform_makes_it_the_target() -> None:
         # Known limit: "phase 2 400 SKUs" reads as 2,400 (same shape as "3 000 SKUs").
         ("In 2024 800 SKUs were added", 800),
         ("-5 skus", None),
+        ("1 000.5 skus", None),
+        ("000 000 skus", None),
         ("50 new products and 5,000 SKUs in total", 5000),
     ],
 )
