@@ -40,7 +40,8 @@ _ARTICLE = r"(?:(?:a|an|the|our|its|their)\s+)?"
 # took, so "launch on Shopify Plus, from Magento" keeps Magento as the source.
 _TARGET_CUE = re.compile(
     rf"(?:\b(?:to|onto|into|new)\s+{_ARTICLE}"
-    rf"|\b(?:build|launch|set\s+up)\w*\s+(?:\w+\s+){{0,3}}on\s+{_ARTICLE})$",
+    rf"|\b(?:build|launch|set\s+up|create|develop)\w*\s+(?:\w+\s+){{0,3}}(?:on|using|with)"
+    rf"\s+{_ARTICLE})$",
     _FLAGS,
 )
 _STRONG_SOURCE_CUE = re.compile(
@@ -51,21 +52,28 @@ _WEAK_SOURCE_CUE = re.compile(
     rf"\b(?:on|our|run|runs|running|using|current|existing|legacy)\s+{_ARTICLE}$", _FLAGS
 )
 
-# Digit runs are bounded, so a pasted run of digits cannot build a huge number.
+# Every repeat is bounded: digit runs, so a pasted run of digits cannot build a huge number,
+# and the gaps, because two adjacent unbounded `\s*` around an optional group backtrack
+# quadratically (a 20,000-space brief took about 30 s).
 _SKU = re.compile(
-    r"(?<![\d.,])(\d{1,3}(?:,\d{3}){1,3}|\d{1,3}(?:\.\d{3}){1,3}|\d{1,9}(?:\.\d{1,3})?)"
-    r"\s*(k\b|thousand\b)?\s*(?:active\s+|live\s+)?(?:skus?|products?|items)\b",
+    r"(?<![\d.,-])(?<!\d\s)"
+    r"(\d{1,3}(?:,\d{3}){1,3}|\d{1,3}(?:\.\d{3}){1,3}|\d{1,9}(?:\.\d{1,3})?)"
+    r"\s{0,3}(k\b|thousand\b)?\s{0,3}(?:(?:active|live)\s{1,3})?(?:skus?|products?|items)\b",
     _FLAGS,
 )
 
-# "no data migration needed", "we do not need a mobile app": removed before the rules run.
-# The words between the negation and the noun may not be "and" / "or" / "but", so
-# "without downtime and SEO" still asks for SEO.
+# "no data migration needed", "we don't need a mobile app": removed before the rules run.
+# Only a few filler words may sit between the negation and the noun, so "without losing SEO"
+# and "with no loss of SEO" still ask for SEO.
+_APOSTROPHE = f"['{chr(0x2019)}]?"
 _NEGATED = re.compile(
-    r"\b(?:no|without|not\s+need|(?:do|does)\s+not\s+need|don'?t\s+need|no\s+need\s+for)\s+"
-    r"(?:(?!(?:and|or|but)\b)\w+\s+){0,2}"
-    r"(?:migrat\w*|imports?|redesign\w*|themes?|seo|redirects?|apps?|ads|hardware"
-    r"|photo\w*|erp|crm|pim)\b",
+    rf"\b(?:no\s+need\s+for|no\s+longer\s+need|no|without"
+    rf"|(?:do|does|did|would|could)(?:\s+not|n{_APOSTROPHE}t)\s+need"
+    rf"|(?:will\s+not|won{_APOSTROPHE}t)\s+need|not\s+(?:need|want|require))\s+"
+    rf"(?:(?:a|an|any|the|new|custom|more|data|separate|extra|further)\s+){{0,2}}"
+    rf"(?:migrat\w*|imports?|redesign\w*|themes?|seo|redirects?"
+    rf"|(?:(?:native|ios|android|mobile)\s+)*apps?|(?:paid\s+)?ads|hardware"
+    rf"|(?:product\s+)?photo\w*|erp|crm|pim)\b",
     _FLAGS,
 )
 
@@ -89,7 +97,7 @@ _OUT_OF_SCOPE: tuple[tuple[OutOfScopeService, re.Pattern[str]], ...] = (
         # A retailer's own "hardware store" is not a request to supply hardware.
         OutOfScopeService.HARDWARE,
         re.compile(
-            r"\b(?:(?:supply|supplying|sell|source|procure|provide|buy)\w*\s+(?:\w+\s+){0,2}"
+            r"\b(?:(?:supply|supplying|source|procure|provide)\w*\s+(?:\w+\s+){0,2}"
             r"hardware|hardware\s+(?:supply|procurement)|pos\s+terminals?|barcode\s+scanners?"
             r"|receipt\s+printers?)\b",
             _FLAGS,
@@ -226,15 +234,23 @@ def _platforms(brief: str) -> tuple[Platform | None, Platform | None]:
 
 
 def _sku_count(brief: str) -> int | None:
-    """SKU count, or None when absent or above the model limit (a typo, not a catalog)."""
-    match = _SKU.search(brief)
-    if match is None:
-        return None
-    number, multiplier = match.group(1), match.group(2)
+    """Largest SKU count mentioned, ignoring values above the model limit (typos).
+
+    The largest wins because briefs often mention a subset first ("50 new products and 5,000
+    SKUs in total").
+    """
+    counts = [
+        count
+        for match in _SKU.finditer(brief)
+        if (count := _parse_count(match.group(1), match.group(2))) <= MAX_SKU_COUNT
+    ]
+    return max(counts, default=None)
+
+
+def _parse_count(number: str, multiplier: str | None) -> int:
     if multiplier is None and re.fullmatch(r"\d{1,3}(?:[.,]\d{3})+", number):
         number = re.sub(r"[.,]", "", number)
     value = Decimal(number.replace(",", ""))
     if multiplier is not None:
         value *= 1000
-    count = int(value)
-    return count if count <= MAX_SKU_COUNT else None
+    return int(value)
