@@ -114,7 +114,14 @@ Evidence (offline, `spikes/test_spike5_structured_output.py`; the request body e
 
 - anthropic 2.x sends requests through `httpx2`, not `httpx`: a custom `http_client` or a mock transport for the Anthropic SDK must be an `httpx2` object (relevant for contract fixtures and LangSmith client wrapping in P8).
 
-To close: put `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` in `.env`, run `uv run pytest -v -s -m live` in `spikes/`, and record here whether both providers accept the DTO with `claude-sonnet-5-5` and the OpenAI default model, and whether OpenAI's server accepts the domain schema's bounds.
+OpenAI model choice (owner rule: the cheapest small model that supports Structured Outputs): `gpt-6-luna`.
+- Source: OpenAI's model and pricing pages, read on 2026-11-18 (https://developers.openai.com/api/docs/models/gpt-6-luna, https://developers.openai.com/api/docs/pricing, https://developers.openai.com/api/docs/deprecations; the platform.openai.com URLs redirect there).
+- `gpt-6-luna` lists `structured_outputs` and `v1/chat/completions` as supported, at $0.10 input and $0.50 output per 1M tokens (Standard tier).
+- `gpt-5-nano` is cheaper ($0.05 / $0.40) but deprecated, with shutdown on 2026-12-11 and `gpt-6-luna` named as its replacement; `gpt-5-mini` and `gpt-4.1-mini` are deprecated too.
+- The model page says Chat Completions supports function calling with this model only when `reasoning_effort` is `none`; it does not say whether that applies to `response_format: json_schema`, so the live spike checks it.
+- To re-check once a key exists: list `GET /v1/models` and confirm `gpt-6-luna` is present.
+
+To close: put `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` in `.env`, run `uv run pytest -v -s -m live` in `spikes/`, and record here whether both providers accept the DTO with `claude-sonnet-5-5` and `gpt-6-luna`, and whether OpenAI's server accepts the domain schema's bounds.
 
 ## Windows host note
 

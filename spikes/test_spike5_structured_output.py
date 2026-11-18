@@ -20,7 +20,7 @@ from conftest import require_env
 from stub_schema import Proposal, ProposalDraft
 
 ANTHROPIC_MODEL = os.environ.get("SPIKE_ANTHROPIC_MODEL", "claude-sonnet-5-5")
-OPENAI_MODEL = os.environ.get("SPIKE_OPENAI_MODEL", "gpt-5-mini")
+OPENAI_MODEL = os.environ.get("SPIKE_OPENAI_MODEL", "gpt-6-luna")  # ADR-005, OpenAI model choice
 BRIEF = (
     "Synthetic client brief: a mid-size apparel store wants to move its catalog of 4,000 "
     "products to a new e-commerce platform, add a loyalty program and keep its ERP sync."
