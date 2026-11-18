@@ -1,0 +1,85 @@
+# One command, no keys needed: `docker compose up --wait`, then open http://127.0.0.1:8080
+# Mock mode is the default. Live mode reads provider keys from a local .env (see .env.example).
+name: proposal-agent
+
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_DB: proposal_agent
+      # No password: the database has no published port and is reachable only on the
+      # internal compose network, by the api service. Do not publish 5432 with this setting.
+      POSTGRES_HOST_AUTH_METHOD: trust
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      # TCP check: the image's init phase runs a socket-only server, so this passes only
+      # once the final server accepts network connections.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "proposal_agent"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  api:
+    image: proposal-agent/api:local
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    # The only service that receives provider keys (CC5). A missing .env is fine.
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      APP_MODE: ${APP_MODE:-mock}
+      DATABASE_URL: postgresql://postgres@db:5432/proposal_agent
+    depends_on:
+      db:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/healthz', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  mock-integrations:
+    image: proposal-agent/mock-integrations:local
+    build:
+      context: mock-integrations
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  web:
+    image: proposal-agent/web:local
+    build:
+      context: frontend
+    # Loopback only: exposing the demo on the LAN needs a deliberate change here.
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8080}:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+      mock-integrations:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  db-data:

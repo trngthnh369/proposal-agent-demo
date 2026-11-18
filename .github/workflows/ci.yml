@@ -1,0 +1,153 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GITLEAKS_IMAGE: ghcr.io/gitleaks/gitleaks:v8.28.0
+
+jobs:
+  secrets:
+    name: secret scan (full history)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: gitleaks over every commit
+        run: |
+          docker run --rm -v "$PWD:/repo:ro" \
+            -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
+            "$GITLEAKS_IMAGE" git /repo --config /repo/.gitleaks.toml --redact --no-banner
+      - name: the custom rules catch seeded keys (exit 3 = leaks found, anything else = broken scan)
+        run: |
+          seeded=$(mktemp -d)
+          # Fake keys generated at run time; none exists in the repository.
+          or_key="sk-or-v1-$(openssl rand -hex 32)"
+          ls_key="lsv2_pt_$(openssl rand -hex 16)_$(openssl rand -hex 5)"
+          printf 'KEY = "%s"\n' "$or_key" > "$seeded/openrouter.py"
+          printf 'KEY = "%s"\n' "$ls_key" > "$seeded/langsmith.py"
+          for file in openrouter.py langsmith.py; do
+            rc=0
+            docker run --rm -v "$seeded/$file:/scan/$file:ro" -v "$PWD/.gitleaks.toml:/cfg.toml:ro" \
+              "$GITLEAKS_IMAGE" dir /scan --config /cfg.toml --exit-code 3 --redact --no-banner || rc=$?
+            if [ "$rc" -ne 3 ]; then
+              echo "seeded key in $file not detected (gitleaks exit $rc)" >&2
+              exit 1
+            fi
+          done
+
+  style:
+    name: style and denylist checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the denylist check scans every commit
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: seeded-input tests for the checks
+        run: node --test scripts/tests/checks.test.cjs
+      - name: style check (em dash, emoji, hype words, secret shapes)
+        run: node scripts/style-check.cjs
+      # Fails closed when the secret is missing (fork pull requests never receive secrets).
+      - name: denylist check over tracked files and full history
+        env:
+          DENYLIST: ${{ secrets.DENYLIST }}
+        run: node scripts/denylist-check.cjs
+
+  backend:
+    name: backend lint, types, tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy
+      - run: uv run pytest -q
+
+  mock-integrations:
+    name: mock-integrations lint and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: mock-integrations
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run pytest -q
+
+  frontend:
+    name: frontend lint, types, tests, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  compose:
+    name: compose smoke (no .env)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: [backend, mock-integrations, frontend]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: build with canary .env files in every build context
+        run: |
+          for file in .env .env.local backend/.env data/.env eval/.env.production frontend/.env frontend/.env.local mock-integrations/.env; do
+            printf 'CANARY_MUST_NOT_SHIP=1\nVITE_CANARY_MUST_NOT_SHIP=1\n' > "$file"
+          done
+          docker compose build
+          rm -f .env .env.local backend/.env data/.env eval/.env.production frontend/.env frontend/.env.local mock-integrations/.env
+      - name: no image holds a canary, an env file or .git
+        run: |
+          for image in proposal-agent/api:local proposal-agent/mock-integrations:local proposal-agent/web:local; do
+            echo "checking $image"
+            docker run --rm --user 0 --entrypoint sh "$image" -c '
+              hits=$(grep -rlI --exclude-dir=proc --exclude-dir=sys --exclude-dir=dev CANARY_MUST_NOT_SHIP / 2>/dev/null)
+              files=$(find / -xdev \( -name ".env" -o -name ".env.*" -o -name ".git" \) 2>/dev/null)
+              if [ -n "$hits$files" ]; then echo "$hits"; echo "$files"; exit 1; fi'
+          done
+      - name: smoke test without any .env
+        run: |
+          test ! -e .env
+          sh scripts/compose-smoke.sh
+      - name: logs on failure
+        if: failure()
+        run: docker compose logs --tail 100
+      - name: tear down
+        if: always()
+        run: docker compose down -v

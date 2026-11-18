@@ -1,0 +1,16 @@
+# Build context of the api image is the repo root. Allowlist: only what the image needs.
+*
+!backend/
+!data/
+!eval/
+
+# Never ship local secrets, environments or caches, even inside allowed folders.
+**/.env
+**/.env.*
+**/.venv
+**/__pycache__
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+**/node_modules
+**/*.log

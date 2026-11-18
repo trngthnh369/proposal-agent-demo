@@ -1,0 +1,25 @@
+[project]
+name = "mock-integrations"
+version = "0.1.0"
+description = "Jira-like REST and CRM webhook mock for the proposal agent demo"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "fastapi>=0.163.2",
+    "uvicorn[standard]>=0.38",
+]
+
+[dependency-groups]
+dev = ["pytest>=8", "httpx>=0.28", "ruff>=0.14"]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+"test_*.py" = ["S101"]

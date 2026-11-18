@@ -22,13 +22,16 @@ Docs stale relative to code: say so clearly, suggest /docs-update.
 ## Commands
 
 ```bash
-sh scripts/setup-hooks.sh        # once per clone: gitleaks pre-commit shim in .git/hooks
-cd spikes && uv sync             # P0 spikes; Docker must be running (throwaway pgvector container)
-uv run pytest -v -rs             # all spikes; live tests skip without keys in ../.env
-uv run pytest -v test_spike3_langgraph_hitl.py
-uv run pytest -v -k cancel
-uv run pytest -v -s -m live      # live provider calls only (needs keys)
+sh scripts/setup-hooks.sh                 # once per clone: gitleaks pre-commit shim in .git/hooks
+docker compose up --wait                  # full stack, mock mode, http://127.0.0.1:8080
+sh scripts/compose-smoke.sh --down        # stack + health + proxy allow/deny checks (~3 min cold)
+cd backend && uv run pytest -q tests/unit/test_config.py   # one file; also ruff check, ruff format --check, mypy
+cd frontend && npm run lint && npm run typecheck && npm test
+node --test scripts/tests/checks.test.cjs # style and denylist checks on seeded input
+node scripts/style-check.cjs && node scripts/denylist-check.cjs   # what CI runs over tracked files
+cd spikes && uv run pytest -v -rs         # P0 spikes (Docker); -m live needs keys in ../.env
 ```
+The style and denylist checks read `git ls-files`, so stage new files before running them.
 
 ## Architecture
 
