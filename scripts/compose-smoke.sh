@@ -56,12 +56,13 @@ case "$web_binding" in
   127.0.0.1:*) echo "ok   web published on $web_binding" ;;
   *) echo "FAIL web published on '$web_binding'"; failures=$((failures + 1)) ;;
 esac
-# `docker compose port` prints ":0" (exit 0) for a port that is not published.
+# For a port that is not published, `docker compose port` exits 0 and prints a binding on
+# host port 0: ":0" with Docker Desktop, "invalid IP:0" on Linux.
 for target in db:5432 api:8000 mock-integrations:8000; do
   service=${target%%:*}
   binding=$(docker compose port "$service" "${target##*:}" 2>/dev/null)
   case "$binding" in
-    "" | ":0") echo "ok   $service has no published port" ;;
+    "" | *":0") echo "ok   $service has no published port" ;;
     *) echo "FAIL $service published on $binding"; failures=$((failures + 1)) ;;
   esac
 done
