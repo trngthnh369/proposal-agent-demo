@@ -1,3 +1,4 @@
 # eval
 
-The evaluation set (10 synthetic briefs in `briefs/`), its manifest and thresholds, and committed reports (`reports/`) arrive in P7.
+The 10 synthetic eval briefs in `briefs/` landed in P2 and are frozen: P3 embeds them and P7 reuses their texts with fault flags.
+The manifest, thresholds and committed reports (`reports/`) arrive in P7.
