@@ -36,6 +36,7 @@ fi
 
 # /mock/ is read-only from the browser origin, and the fault switch is never reachable.
 expect 200 "$BASE/mock/"
+expect 200 "$BASE/mock/?page=1"
 expect 403 -X POST "$BASE/mock/"
 expect 403 -X PUT "$BASE/mock/"
 expect 403 -X DELETE "$BASE/mock/"

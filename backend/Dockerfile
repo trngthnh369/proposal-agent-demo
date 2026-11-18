@@ -15,12 +15,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 COPY --from=uv /uv /usr/local/bin/uv
 WORKDIR /app/backend
 
-# Dependencies first, so code changes do not reinstall them.
+# Dependencies first, so code changes do not reinstall them. The uv cache is a build-time
+# cache mount, so it never ends up in the image.
 COPY backend/pyproject.toml backend/uv.lock backend/.python-version ./
-RUN uv sync --locked --no-dev --no-install-project
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-dev --no-install-project
 
 COPY backend/ ./
-RUN uv sync --locked --no-dev
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-dev
 COPY data/ /app/data/
 COPY eval/ /app/eval/
 

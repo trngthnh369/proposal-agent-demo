@@ -120,6 +120,34 @@ test('denylist-check finds a term in a commit message and in a file path', () =>
   assertNoTermLeak(result, ASCII_TERM);
 });
 
+test('denylist-check never prints a matching path or ref name', () => {
+  const slug = ASCII_TERM.replace(/ /g, '-');
+  const repo = tempRepo({ [`docs/${slug}.md`]: 'x\n' }, { commit: true });
+  gitIn(repo, 'branch', `feature/${slug}`);
+  const result = run('denylist-check.cjs', repo, { DENYLIST: ASCII_TERM });
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /tracked file #1 \(git ls-files order\): denylisted term in the file path/);
+  assert.match(result.stdout, /ref #\d+ \(git for-each-ref order\)/);
+  assertNoTermLeak(result, slug);
+  assertNoTermLeak(result, ASCII_TERM);
+});
+
+test('denylist-check sees through spacing tricks and joined forms', () => {
+  const [a, b, d] = ASCII_TERM.split(' ');
+  const tricks = [
+    `${a}  ${b}\t${d}`, // repeated whitespace
+    `${a}${c(0xa0)}${b} ${d}`, // non-breaking space
+    `${a}${c(0x200b)} ${b} ${d}`, // zero-width space
+    `${a}_${b}_${d}`,
+    `${a}.${b}.${d}@mail.invalid`,
+  ];
+  for (const content of tricks) {
+    const repo = tempRepo({ 'a.md': `${content}\n` });
+    const result = run('denylist-check.cjs', repo, { DENYLIST: ASCII_TERM }, ['--no-history']);
+    assert.equal(result.status, 1, `missed: ${JSON.stringify(content)}`);
+  }
+});
+
 test('denylist-check passes when no term matches', () => {
   const repo = tempRepo({ 'notes.md': 'synthetic content only\n' }, { commit: true });
   assert.equal(run('denylist-check.cjs', repo, { DENYLIST: ASCII_TERM }).status, 0);

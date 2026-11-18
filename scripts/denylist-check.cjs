@@ -26,7 +26,10 @@ const MIN_TERM_LENGTH = 3; // a tiny pattern would match nearly every line
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const GIT_BUFFER = 512 * 1024 * 1024;
 
-const fold = (text) => text.normalize('NFC').toLowerCase();
+// Whitespace runs (including non-breaking spaces) collapse to one space; format characters
+// such as zero-width spaces are removed, so they cannot split a term.
+const fold = (text) =>
+  text.normalize('NFC').replace(/\p{Cf}/gu, '').replace(/\s+/gu, ' ').toLowerCase();
 const plain = (text) =>
   fold(text).normalize('NFD').replace(/\p{M}/gu, '').replace(/\u0111/g, 'd');
 
@@ -34,9 +37,8 @@ function variants(term) {
   const out = new Set();
   for (const form of [fold(term), plain(term)]) {
     out.add(form);
-    if (/\s/.test(form)) {
-      out.add(form.replace(/\s+/g, '-'));
-      out.add(form.replace(/\s+/g, ''));
+    if (form.includes(' ')) {
+      for (const joiner of ['-', '_', '.', '']) out.add(form.replaceAll(' ', joiner));
     }
   }
   return [...out];
@@ -52,9 +54,14 @@ function makeMatcher(terms) {
 }
 
 function git(repo, args) {
-  const result = spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8', maxBuffer: GIT_BUFFER });
+  // core.quotepath=off: non-ASCII paths appear as UTF-8 text, not octal escapes.
+  const result = spawnSync('git', ['-c', 'core.quotepath=off', '-C', repo, ...args], {
+    encoding: 'utf8',
+    maxBuffer: GIT_BUFFER,
+  });
   if (result.status !== 0) {
-    throw new Error(`git ${args[0]} failed (exit ${result.status})`);
+    const reason = result.error ? result.error.code : `exit ${result.status}`;
+    throw new Error(`git ${args[0]} failed (${reason})`);
   }
   return result.stdout;
 }
@@ -71,35 +78,55 @@ function loadTerms(repo) {
     .filter((line) => line && !line.startsWith('#'));
 }
 
-function scanWorkingTree(repo, matches, report) {
+// Output never contains a matched string: a file whose path matches is named by its position
+// in `git ls-files`, a ref by its position in `git for-each-ref`, a commit by its short sha.
+function scanWorkingTree(repo, matches, report, skipped) {
   const files = git(repo, ['ls-files', '-z']).split('\0').filter(Boolean);
-  for (const rel of files) {
-    if (matches(rel)) report(`${rel}: denylisted term in the file path`);
+  files.forEach((rel, index) => {
+    const pathMatches = matches(rel);
+    const label = pathMatches ? `tracked file #${index + 1} (git ls-files order)` : rel;
+    if (pathMatches) report(`${label}: denylisted term in the file path`);
     const abs = path.join(repo, rel);
-    if (!fs.existsSync(abs) || fs.statSync(abs).size > MAX_FILE_BYTES) continue;
+    let stat;
+    try {
+      stat = fs.lstatSync(abs);
+    } catch {
+      return; // deleted in the working tree
+    }
+    if (!stat.isFile() || stat.size > MAX_FILE_BYTES) {
+      skipped.push(label);
+      return;
+    }
     const buffer = fs.readFileSync(abs);
-    if (buffer.subarray(0, 8000).includes(0)) continue; // binary
+    if (buffer.subarray(0, 8000).includes(0)) {
+      skipped.push(label); // binary
+      return;
+    }
     buffer
       .toString('utf8')
       .split(/\r?\n/)
       .forEach((line, i) => {
-        if (matches(line)) report(`${rel}:${i + 1}: denylisted term (not shown)`);
+        if (matches(line)) report(`${label}:${i + 1}: denylisted term (not shown)`);
       });
-  }
+  });
 }
 
 function scanHistory(repo, matches, report) {
   const short = (sha) => sha.slice(0, 10);
 
-  const meta = git(repo, ['log', '--all', '--format=%H%x1f%an%x1f%ae%x1f%cn%x1f%ce%x1f%B%x1e']);
+  const meta = git(repo, ['log', '--all', '--format=%x1e%H%x1f%an%x1f%ae%x1f%cn%x1f%ce%x1f%B']);
   for (const record of meta.split('\x1e')) {
-    const [sha, ...fields] = record.trim().split('\x1f');
-    if (sha && fields.some(matches)) report(`commit ${short(sha)}: denylisted term in author, committer or message`);
+    if (!record.trim()) continue;
+    const sha = record.trim().split('\x1f', 1)[0];
+    if (matches(record)) report(`commit ${short(sha)}: denylisted term in author, committer or message`);
   }
 
   let current = '';
   const flagged = new Set();
-  const patch = git(repo, ['log', '--all', '-p', '--no-color', '--no-ext-diff', '--text', '--format=commit %H']);
+  // -m: merge commits get a diff per parent, so content added in a merge resolution is scanned.
+  const patch = git(repo, [
+    'log', '--all', '-m', '-p', '--no-color', '--no-ext-diff', '--text', '--format=commit %H',
+  ]);
   for (const line of patch.split('\n')) {
     if (line.startsWith('commit ')) {
       current = line.slice(7).trim();
@@ -111,9 +138,12 @@ function scanHistory(repo, matches, report) {
     }
   }
 
-  for (const ref of git(repo, ['for-each-ref', '--format=%(refname)']).split('\n').filter(Boolean)) {
-    if (matches(ref)) report(`ref ${ref}: denylisted term in the ref name`);
-  }
+  const refs = git(repo, [
+    'for-each-ref', '--format=%(refname)%1f%(taggername)%1f%(taggeremail)%1f%(contents)%1e',
+  ]);
+  refs.split('\x1e').filter((r) => r.trim()).forEach((record, index) => {
+    if (matches(record)) report(`ref #${index + 1} (git for-each-ref order): denylisted term in its name or tag`);
+  });
 }
 
 function main() {
@@ -147,10 +177,16 @@ function main() {
 
     const matches = makeMatcher(terms);
     const found = [];
+    const skipped = [];
     const report = (where) => found.push(where);
-    scanWorkingTree(repo, matches, report);
+    scanWorkingTree(repo, matches, report, skipped);
     if (withHistory) scanHistory(repo, matches, report);
 
+    if (skipped.length > 0) {
+      process.stderr.write(
+        `denylist-check: ${skipped.length} tracked file(s) not scanned (binary, link or over 5 MB)\n`,
+      );
+    }
     if (found.length === 0) {
       const scope = withHistory ? 'tracked files and history' : 'tracked files';
       process.stdout.write(`denylist-check: ${terms.length} term(s), no match in ${scope}\n`);

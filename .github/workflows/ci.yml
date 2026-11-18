@@ -136,10 +136,17 @@ jobs:
         run: |
           for image in proposal-agent/api:local proposal-agent/mock-integrations:local proposal-agent/web:local; do
             echo "checking $image"
+            # -xdev keeps the search on the image filesystem (not /proc, /sys, /dev). A control
+            # file proves the search can find the canary, so an empty result is a real "clean".
             docker run --rm --user 0 --entrypoint sh "$image" -c '
-              hits=$(grep -rlI --exclude-dir=proc --exclude-dir=sys --exclude-dir=dev CANARY_MUST_NOT_SHIP / 2>/dev/null)
-              files=$(find / -xdev \( -name ".env" -o -name ".env.*" -o -name ".git" \) 2>/dev/null)
-              if [ -n "$hits$files" ]; then echo "$hits"; echo "$files"; exit 1; fi'
+              set -u
+              echo CANARY_MUST_NOT_SHIP > /tmp/canary-control
+              hits=$(find / -xdev -type f -exec grep -l CANARY_MUST_NOT_SHIP {} + 2>/dev/null)
+              echo "$hits" | grep -qx /tmp/canary-control || { echo "canary search is broken"; exit 2; }
+              leaks=$(echo "$hits" | grep -vx /tmp/canary-control || true)
+              files=$(find / -xdev \( -name ".env" -o -name ".env.*" -o -name ".git" \) -print)
+              if [ -n "$leaks$files" ]; then echo "found:"; echo "$leaks"; echo "$files"; exit 1; fi
+              echo "clean"'
           done
       - name: smoke test without any .env
         run: |
