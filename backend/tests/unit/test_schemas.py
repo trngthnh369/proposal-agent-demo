@@ -9,6 +9,9 @@ from pydantic import ValidationError
 from proposal_agent.domain.money import parse_amount, round_2dp, to_decimal
 from proposal_agent.domain.schemas import (
     MAX_LINE_HOURS,
+    MAX_LINE_ITEMS,
+    MAX_RATE_USD,
+    MAX_TOTAL,
     Brief,
     HoursRange,
     IntakeResult,
@@ -165,3 +168,26 @@ def test_library_entry_must_map_every_scope_item_to_a_capability() -> None:
 def test_round_2dp_is_half_up_not_bankers() -> None:
     assert round_2dp(Decimal("0.125")) == Decimal("0.13")
     assert round_2dp(Decimal("0.135")) == Decimal("0.14")
+
+
+@pytest.mark.parametrize("value", ["-0", -0.0, "-0E+3", Decimal("-0.00")])
+def test_negative_zero_becomes_plain_zero(value: object) -> None:
+    result = parse_amount(value, maximum=Decimal(10))
+    assert str(result) == "0.00"
+
+
+# Arabic-Indic three and fullwidth one, built at run time (ruff RUF001 on literal look-alikes).
+@pytest.mark.parametrize("value", ["1_000", chr(0x0663), chr(0xFF11), "1e", ".", "0x10"])
+def test_only_plain_ascii_number_strings_are_accepted(value: str) -> None:
+    with pytest.raises(ValueError, match="plain decimal notation"):
+        to_decimal(value)
+
+
+@pytest.mark.parametrize("value", [True, 3.0, "12"])
+def test_sku_count_is_a_strict_integer(value: object) -> None:
+    with pytest.raises(ValidationError):
+        IntakeResult(sku_count=value)  # type: ignore[arg-type]
+
+
+def test_the_largest_valid_quote_still_fits_the_total_bound() -> None:
+    assert MAX_LINE_ITEMS * MAX_LINE_HOURS * MAX_RATE_USD <= MAX_TOTAL

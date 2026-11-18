@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from data_files import ALL_BRIEFS, EVAL_BRIEFS, SAMPLE_BRIEFS
+from support.data_files import ALL_BRIEFS, EVAL_BRIEFS, SAMPLE_BRIEFS
 
 from proposal_agent.domain.intake_rules import extract_intake
 from proposal_agent.domain.schemas import SampleBrief
@@ -226,3 +226,77 @@ def test_a_single_platform_without_a_cue_is_the_target() -> None:
 def test_brief_with_no_signal_yields_an_empty_intake() -> None:
     result = extract_intake("Hello, we would like to talk about something next week.")
     assert result.model_dump(exclude_defaults=True) == {}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Need a store with 999999999 products on Shopify.",
+        "50,000,000 products",
+        "1" + "0" * 5000 + "k products",
+        "within " + "9" * 300 + " weeks",
+        "1,111," * 4000 + " products",
+        "no " * 7000,
+    ],
+    ids=["9-digit", "over-limit", "5000-digit", "long-deadline", "separator-chain", "negations"],
+)
+def test_extract_intake_never_raises_on_hostile_numbers(text: str) -> None:
+    result = extract_intake(text)
+    assert result.sku_count is None or result.sku_count <= 10_000_000
+    assert result.deadline is None or len(result.deadline) <= 200
+
+
+@pytest.mark.parametrize(
+    ("text", "source", "target"),
+    [
+        ("Launch in seven weeks on Shopify Plus, from Magento.", "magento", "shopify_plus"),
+        ("We want to build the new store on Shopify Plus.", None, "shopify_plus"),
+        ("We sell pet supplies on BigCommerce and need a refresh.", "bigcommerce", None),
+        ("Our team is leaving Magento for BigCommerce.", "magento", "bigcommerce"),
+        ("Move it all to Shopify Plus. Magento today.", "magento", "shopify_plus"),
+    ],
+)
+def test_platform_cues(text: str, source: str | None, target: str | None) -> None:
+    result = extract_intake(text)
+    assert (result.source_platform, result.target_platform) == (source, target)
+
+
+def test_important_is_not_an_import() -> None:
+    assert extract_intake("This is important for us. We sell shoes.").requested_capabilities == ()
+
+
+@pytest.mark.parametrize(
+    ("text", "field", "absent"),
+    [
+        (
+            "We do not need a mobile app. Move from Magento to Shopify Plus.",
+            "out_of_scope_requests",
+            "native_mobile_app",
+        ),
+        (
+            "No SEO work is needed on our BigCommerce store.",
+            "requested_capabilities",
+            "seo_migration",
+        ),
+        ("We don't need ERP changes, only a theme refresh.", "integrations", "erp"),
+    ],
+)
+def test_negation_applies_to_every_rule(text: str, field: str, absent: str) -> None:
+    assert absent not in getattr(extract_intake(text), field)
+
+
+def test_without_x_and_seo_still_asks_for_seo() -> None:
+    assert extract_intake("Move to Magento without downtime and SEO loss risk").seo
+
+
+def test_a_hardware_store_is_not_a_hardware_request() -> None:
+    result = extract_intake("We run a hardware store and want a Shopify Plus site.")
+    assert result.out_of_scope_requests == ()
+    assert extract_intake("Please supply new hardware for the shop.").out_of_scope_requests == (
+        "hardware",
+    )
+
+
+def test_deadline_number_words_and_plural_themes() -> None:
+    assert extract_intake("Ready within seven weeks.").deadline == "within seven weeks"
+    assert extract_intake("Two custom themes please.").requested_capabilities == ("theme_build",)

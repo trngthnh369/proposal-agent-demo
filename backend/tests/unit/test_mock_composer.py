@@ -3,8 +3,8 @@ from __future__ import annotations
 from decimal import Decimal
 
 import pytest
-from data_files import EVAL_BRIEFS, SAMPLE_BRIEFS
 from pydantic import ValidationError
+from support.data_files import EVAL_BRIEFS, SAMPLE_BRIEFS
 
 from proposal_agent.domain.catalog import BASELINE_LABEL
 from proposal_agent.domain.gates import GateContext, advisory_flags, blocking_failures, run_gates
@@ -124,10 +124,16 @@ def test_hours_out_of_range_guarantees_one_advisory_flag(
     assert blocking_failures(results) == ()  # stated totals still match the pushed hours
 
 
-def test_hours_out_of_range_without_any_band_leaves_hours_unchanged() -> None:
+def test_hours_out_of_range_without_any_band_fails_loudly() -> None:
     intake = IntakeResult(requested_capabilities=(Capability.PLATFORM_SETUP,))
-    plain = compose(intake, [], {})
-    assert compose(intake, [], {}, fault=Fault.HOURS_OUT_OF_RANGE) == plain
+    with pytest.raises(ValueError, match="needs a library hour band"):
+        compose(intake, [], {}, fault=Fault.HOURS_OUT_OF_RANGE)
+
+
+def test_hours_out_of_range_on_an_empty_draft_changes_nothing() -> None:
+    assert compose(IntakeResult(), [], {}, fault=Fault.HOURS_OUT_OF_RANGE) == compose(
+        IntakeResult(), [], {}
+    )
 
 
 def test_out_of_scope_only_brief_gives_an_empty_proposal_blocked_at_review(

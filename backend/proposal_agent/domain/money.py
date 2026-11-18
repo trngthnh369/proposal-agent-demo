@@ -7,17 +7,22 @@ to 1.01 instead of carrying the binary error of the float into the result.
 
 from __future__ import annotations
 
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+import re
+from decimal import ROUND_HALF_UP, Decimal
 
 CENT = Decimal("0.01")
 ZERO = Decimal("0.00")
+# Plain ASCII decimal notation only: Decimal() alone would also take "1_000", "NaN" and
+# non-ASCII digits, so one number could have several string forms across systems.
+_NUMBER = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?", re.ASCII)
 
 
 def to_decimal(value: object) -> Decimal:
     """Convert a JSON-ish number to a finite Decimal.
 
     Raises:
-        ValueError: for booleans, non-numeric strings, other types, NaN and infinities.
+        ValueError: for booleans, strings outside plain ASCII decimal notation, other types,
+            NaN and infinities.
     """
     if isinstance(value, bool):
         raise ValueError("must be a number, not a boolean")
@@ -28,10 +33,10 @@ def to_decimal(value: object) -> Decimal:
     elif isinstance(value, float):
         result = Decimal(repr(value))
     elif isinstance(value, str):
-        try:
-            result = Decimal(value.strip())
-        except InvalidOperation:
-            raise ValueError("must be a number") from None
+        text = value.strip()
+        if not _NUMBER.fullmatch(text):
+            raise ValueError("must be a number in plain decimal notation")
+        result = Decimal(text)
     else:
         raise ValueError("must be a number")
     if not result.is_finite():
@@ -55,4 +60,6 @@ def parse_amount(value: object, *, maximum: Decimal) -> Decimal:
         raise ValueError("must not be negative")
     if result > maximum:
         raise ValueError(f"must not exceed {maximum}")
-    return round_2dp(result)
+    rounded = round_2dp(result)
+    # "-0" passes the sign check above; never let "-0.00" reach a payload or a key.
+    return ZERO if rounded.is_zero() else rounded

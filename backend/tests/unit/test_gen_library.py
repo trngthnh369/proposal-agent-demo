@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from data_files import LIBRARY_DIR
+from support.data_files import LIBRARY_DIR
 
 from proposal_agent.cli import gen_library
 from proposal_agent.domain.gates import GateContext, blocking_failures, run_gates
@@ -62,3 +62,9 @@ def test_check_mode_reports_stale_and_missing_files(
 def test_count_is_bounded_by_the_name_pool() -> None:
     with pytest.raises(ValueError, match="count must not exceed"):
         gen_library.generate_library(count=10_000)
+
+
+def test_cli_refuses_an_output_whose_parent_does_not_exist(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        gen_library.main(["--out", str(tmp_path / "missing" / "library"), "--check"])
+    assert excinfo.value.code == 2

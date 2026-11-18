@@ -8,7 +8,8 @@ It returns model output TEXT (JSON in the LLM-facing DTO shape), so mock runs go
 - Line items come from retrieved library items for the same capability (best score first);
   a capability with no retrieved item uses catalog baselines labelled "(catalog baseline)" (CC7).
 - Every hour value is clamped into its category's p10-p90 band, so a clean run raises no
-  advisory hours flag. Fault `hours_out_of_range` instead pushes the first banded line above p90.
+  advisory hours flag. Fault `hours_out_of_range` instead pushes the first banded line above
+  p90, and raises when line items exist but no drafted category has a band.
 - Fault `invalid_json_first` returns schema-invalid output on attempt 1 only.
 """
 
@@ -156,9 +157,14 @@ def _push_one_out_of_range(
         band = hours_ranges.get(item.category)
         if band is not None:
             hours = min(round_2dp(band.p90 * OUT_OF_RANGE_FACTOR + 1), MAX_LINE_HOURS)
-            pushed = item.model_copy(update={"hours": hours})
+            # model_validate, not model_copy(update=...): the copy would skip the validators.
+            pushed = LineItem.model_validate(item.model_dump() | {"hours": hours})
             return [*line_items[:index], pushed, *line_items[index + 1 :]]
-    return line_items
+    if not line_items:
+        return line_items  # nothing is drafted, so there is nothing to push
+    # Failing loudly beats a demo toggle that silently does nothing (for example when the
+    # seed left the hour ranges empty).
+    raise ValueError("fault hours_out_of_range needs a library hour band for a drafted category")
 
 
 def _summary(intake: IntakeResult, scope_items: list[ScopeItem]) -> str:

@@ -3,14 +3,18 @@
 The rules are English-only on purpose. A brief in another language still yields the platform
 names it mentions; everything else is left empty, and retrieval then falls back to lexical or
 catalog-baseline mode (CC7), labelled in the UI.
+
+`extract_intake` is total over brief text: every number it captures is bounded in the pattern
+and checked against the model limit, so no brief can make it raise.
 """
 
 from __future__ import annotations
 
 import re
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 
 from proposal_agent.domain.schemas import (
+    MAX_SKU_COUNT,
     Capability,
     IntakeResult,
     Integration,
@@ -32,16 +36,36 @@ _PLATFORMS: tuple[tuple[Platform, re.Pattern[str]], ...] = (
 )
 _CUE_WINDOW = 40
 _ARTICLE = r"(?:(?:a|an|the|our|its|their)\s+)?"
-_TARGET_CUE = re.compile(rf"\b(?:to|onto|into|new)\s+{_ARTICLE}$", _FLAGS)
-_SOURCE_CUE = re.compile(
-    rf"\b(?:from|off|on|run|runs|running|using|our|current|currently\s+on|existing|legacy)"
-    rf"\s+{_ARTICLE}$",
+# Strong cues decide on their own; weak source cues ("on", "our") only fill a slot no strong cue
+# took, so "launch on Shopify Plus, from Magento" keeps Magento as the source.
+_TARGET_CUE = re.compile(
+    rf"(?:\b(?:to|onto|into|new)\s+{_ARTICLE}"
+    rf"|\b(?:build|launch|set\s+up)\w*\s+(?:\w+\s+){{0,3}}on\s+{_ARTICLE})$",
+    _FLAGS,
+)
+_STRONG_SOURCE_CUE = re.compile(
+    rf"\b(?:from|off|leaving|currently\s+on|(?:runs?|running|live|lives)\s+on)\s+{_ARTICLE}$",
+    _FLAGS,
+)
+_WEAK_SOURCE_CUE = re.compile(
+    rf"\b(?:on|our|run|runs|running|using|current|existing|legacy)\s+{_ARTICLE}$", _FLAGS
+)
+
+# Digit runs are bounded, so a pasted run of digits cannot build a huge number.
+_SKU = re.compile(
+    r"(?<![\d.,])(\d{1,3}(?:,\d{3}){1,3}|\d{1,3}(?:\.\d{3}){1,3}|\d{1,9}(?:\.\d{1,3})?)"
+    r"\s*(k\b|thousand\b)?\s*(?:active\s+|live\s+)?(?:skus?|products?|items)\b",
     _FLAGS,
 )
 
-_SKU = re.compile(
-    r"(?<![\d.,])(\d{1,3}(?:,\d{3})+|\d{1,3}(?:\.\d{3})+|\d+(?:\.\d+)?)\s*(k\b|thousand\b)?"
-    r"\s*(?:active\s+|live\s+)?(?:skus?|products?|items)\b",
+# "no data migration needed", "we do not need a mobile app": removed before the rules run.
+# The words between the negation and the noun may not be "and" / "or" / "but", so
+# "without downtime and SEO" still asks for SEO.
+_NEGATED = re.compile(
+    r"\b(?:no|without|not\s+need|(?:do|does)\s+not\s+need|don'?t\s+need|no\s+need\s+for)\s+"
+    r"(?:(?!(?:and|or|but)\b)\w+\s+){0,2}"
+    r"(?:migrat\w*|imports?|redesign\w*|themes?|seo|redirects?|apps?|ads|hardware"
+    r"|photo\w*|erp|crm|pim)\b",
     _FLAGS,
 )
 
@@ -62,9 +86,13 @@ _OUT_OF_SCOPE: tuple[tuple[OutOfScopeService, re.Pattern[str]], ...] = (
         ),
     ),
     (
+        # A retailer's own "hardware store" is not a request to supply hardware.
         OutOfScopeService.HARDWARE,
         re.compile(
-            r"\b(?:hardware|pos\s+terminals?|barcode\s+scanners?|receipt\s+printers?)\b", _FLAGS
+            r"\b(?:(?:supply|supplying|sell|source|procure|provide|buy)\w*\s+(?:\w+\s+){0,2}"
+            r"hardware|hardware\s+(?:supply|procurement)|pos\s+terminals?|barcode\s+scanners?"
+            r"|receipt\s+printers?)\b",
+            _FLAGS,
         ),
     ),
     (
@@ -103,20 +131,16 @@ _INTEGRATION_CAPABILITY = {
 
 _SEO = re.compile(r"\b(?:seo|search\s+rankings?|redirects?|organic\s+(?:traffic|search))\b", _FLAGS)
 _MIGRATION = re.compile(
-    r"\b(?:migrat\w*|replatform\w*|import\w*|move\w*\s+(?:\w+\s+){0,3}"
+    r"\b(?:migrat\w*|replatform\w*|import(?:s|ed|ing)?|move\w*\s+(?:\w+\s+){0,3}"
     r"(?:catalog|products|customers|data))\b",
     _FLAGS,
 )
 _THEME = re.compile(
-    r"\b(?:theme|redesign\w*|storefront\s+design|new\s+design|look\s+and\s+feel)\b", _FLAGS
+    r"\b(?:themes?|redesign\w*|storefront\s+design|new\s+design|look\s+and\s+feel)\b", _FLAGS
 )
 _SETUP = re.compile(r"\b(?:new\s+store|launch\w*|store\s+setup|replatform\w*)\b", _FLAGS)
-# "no data migration needed", "without a redesign": removed before the capability rules run.
-_NEGATED = re.compile(
-    r"\b(?:no|without)\s+(?:\w+\s+){0,2}(?:migrat\w*|import\w*|redesign\w*|theme)\b", _FLAGS
-)
 
-_NUMBER_WORDS = r"\d+|one|two|three|four|five|six|eight|ten|twelve"
+_NUMBER_WORDS = r"\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve"
 _MONTHS = r"january|february|march|april|may|june|july|august|september|october|november|december"
 _DEADLINE = re.compile(
     rf"\b(?:(?:within|in)\s+(?:{_NUMBER_WORDS})\s+(?:weeks?|months?)"
@@ -129,14 +153,14 @@ _DEADLINE = re.compile(
 def extract_intake(text: str) -> IntakeResult:
     """Extract the structured intake from a brief, deterministically."""
     brief = canonical_text(text)
-    source, target = _platforms(brief)
-    out_of_scope = tuple(svc for svc, pattern in _OUT_OF_SCOPE if pattern.search(brief))
-    # An ERP build request must not also count as an ERP integration.
-    integration_text = _ERP_BUILD.sub(" ", brief)
-    integrations = tuple(k for k, pattern in _INTEGRATIONS if pattern.search(integration_text))
-    seo = bool(_SEO.search(brief))
-    deadline_match = _DEADLINE.search(brief)
     asked = _NEGATED.sub(" ", brief)
+    source, target = _platforms(brief)
+    out_of_scope = tuple(svc for svc, pattern in _OUT_OF_SCOPE if pattern.search(asked))
+    # An ERP build request must not also count as an ERP integration.
+    integration_text = _ERP_BUILD.sub(" ", asked)
+    integrations = tuple(k for k, pattern in _INTEGRATIONS if pattern.search(integration_text))
+    seo = bool(_SEO.search(asked))
+    deadline_match = _DEADLINE.search(brief)
 
     wanted: set[Capability] = {_INTEGRATION_CAPABILITY[kind] for kind in integrations}
     if target is not None or _SETUP.search(asked):
@@ -163,8 +187,10 @@ def extract_intake(text: str) -> IntakeResult:
 def _platforms(brief: str) -> tuple[Platform | None, Platform | None]:
     """Source and target platform from cue words just before each mention.
 
-    Mentions without a cue fill the remaining slots in text order: with two platforms the first
-    is the source; a single platform with no cue is the target (the platform the agency builds).
+    Pass 1 applies strong cues ("to", "from", "build ... on"), pass 2 lets weak source cues
+    ("on", "our") fill an empty source slot, and mentions still unassigned fill the remaining
+    slots in text order: with two platforms the first is the source; a single platform with no
+    cue is the target (the platform the agency builds).
     """
     mentions = sorted(
         (match.start(), platform)
@@ -173,16 +199,22 @@ def _platforms(brief: str) -> tuple[Platform | None, Platform | None]:
     )
     source: Platform | None = None
     target: Platform | None = None
-    uncued: list[Platform] = []
+    weak: list[Platform] = []
     for start, platform in mentions:
         before = brief[max(0, start - _CUE_WINDOW) : start]
         if target is None and _TARGET_CUE.search(before):
             target = platform
-        elif source is None and _SOURCE_CUE.search(before):
+        elif source is None and _STRONG_SOURCE_CUE.search(before):
             source = platform
-        elif platform not in uncued:
-            uncued.append(platform)
-    remaining = [p for p in uncued if p not in (source, target)]
+        elif _WEAK_SOURCE_CUE.search(before):
+            weak.append(platform)
+    if source is None:
+        source = next((p for p in weak if p != target), None)
+
+    remaining: list[Platform] = []
+    for _, platform in mentions:
+        if platform not in (source, target) and platform not in remaining:
+            remaining.append(platform)
     if source is None and target is None and len(remaining) >= 2:
         return remaining[0], remaining[1]
     for platform in remaining:
@@ -194,16 +226,15 @@ def _platforms(brief: str) -> tuple[Platform | None, Platform | None]:
 
 
 def _sku_count(brief: str) -> int | None:
+    """SKU count, or None when absent or above the model limit (a typo, not a catalog)."""
     match = _SKU.search(brief)
     if match is None:
         return None
     number, multiplier = match.group(1), match.group(2)
     if multiplier is None and re.fullmatch(r"\d{1,3}(?:[.,]\d{3})+", number):
         number = re.sub(r"[.,]", "", number)
-    try:
-        value = Decimal(number.replace(",", ""))
-    except InvalidOperation:  # pragma: no cover - the regex only admits digits and separators
-        return None
+    value = Decimal(number.replace(",", ""))
     if multiplier is not None:
         value *= 1000
-    return int(value)
+    count = int(value)
+    return count if count <= MAX_SKU_COUNT else None

@@ -6,6 +6,8 @@ byte-identical files on every OS. Summary and assumption prose are placeholders 
 
     uv run python -m proposal_agent.cli.gen_library            # write
     uv run python -m proposal_agent.cli.gen_library --check    # exit 1 if files are stale
+
+Run it from a source checkout (the default output is <repo>/data/library) or pass --out.
 """
 
 from __future__ import annotations
@@ -201,6 +203,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
     parser.add_argument("--check", action="store_true", help="exit 1 if the files are stale")
     args = parser.parse_args(argv)
+    if not args.out.parent.is_dir():
+        # The default path assumes a source checkout; an installed package has no data/ dir.
+        parser.error(f"{args.out.parent} does not exist: run from a source checkout or pass --out")
     if args.check:
         stale = stale_files(args.out, args.seed, args.count)
         for name in stale:

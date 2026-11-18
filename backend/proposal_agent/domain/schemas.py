@@ -149,6 +149,8 @@ def _require_unique[T](values: tuple[T, ...], what: str) -> tuple[T, ...]:
 
 
 class Brief(DomainModel):
+    """A pasted brief. The 20-character minimum of CC5 is a setting enforced by the API."""
+
     text: BriefText
 
 
@@ -163,7 +165,7 @@ class SampleBrief(DomainModel):
 class IntakeResult(DomainModel):
     source_platform: Platform | None = None
     target_platform: Platform | None = None
-    sku_count: int | None = Field(default=None, ge=0, le=MAX_SKU_COUNT)
+    sku_count: int | None = Field(default=None, strict=True, ge=0, le=MAX_SKU_COUNT)
     integrations: tuple[Integration, ...] = ()
     seo: bool = False
     deadline: ShortText | None = None
@@ -225,6 +227,7 @@ class ProposalEdit(ProposalBody):
     """Reviewer input (CC3): no totals field; `extra="forbid"` rejects one if sent."""
 
     def to_proposal(self) -> Proposal:
+        # Re-validates on purpose, and leaves stated_totals unset: an edit states no totals.
         return Proposal.model_validate(self.model_dump())
 
 
@@ -270,7 +273,7 @@ class LibraryProposal(DomainModel):
     industry: ShortText
     source_platform: Platform
     target_platform: Platform
-    sku_count: int = Field(ge=0, le=MAX_SKU_COUNT)
+    sku_count: int = Field(strict=True, ge=0, le=MAX_SKU_COUNT)
     capability_by_scope_item: dict[ItemId, Capability]
     proposal: Proposal
     prose_status: Literal["placeholder", "final"]

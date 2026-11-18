@@ -19,7 +19,7 @@ P90 = Decimal("0.90")
 
 
 def percentile(sorted_values: Sequence[Decimal], fraction: Decimal) -> Decimal:
-    """Linear-interpolation percentile, the same method as Postgres `percentile_cont`.
+    """Linear-interpolation percentile (the `percentile_cont` method), rounded to 2 places.
 
     Raises:
         ValueError: when there are no values or the fraction is outside [0, 1].

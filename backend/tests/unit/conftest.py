@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import pytest
-from data_files import LIBRARY_DIR
+from support.data_files import LIBRARY_DIR
 
 from proposal_agent.domain.ranges import compute_hours_ranges
 from proposal_agent.domain.schemas import (
