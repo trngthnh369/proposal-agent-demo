@@ -1,0 +1,167 @@
+{
+  "id": "L003",
+  "client_name": "Fern Canyon Demo Store",
+  "industry": "garden supplies",
+  "source_platform": "shopify",
+  "target_platform": "shopify_plus",
+  "sku_count": 14600,
+  "capability_by_scope_item": {
+    "S1": "platform_setup",
+    "S2": "data_migration",
+    "S3": "theme_build",
+    "S4": "crm_integration",
+    "S5": "seo_migration",
+    "S6": "qa",
+    "S7": "project_management"
+  },
+  "proposal": {
+    "summary": "[prose pending: written in P3]",
+    "scope_items": [
+      {
+        "id": "S1",
+        "title": "Platform setup",
+        "description": "Configure the new store: catalog structure, checkout, taxes and staff accounts."
+      },
+      {
+        "id": "S2",
+        "title": "Data migration",
+        "description": "Move products, customers and order history from the current platform."
+      },
+      {
+        "id": "S3",
+        "title": "Theme design and build",
+        "description": "Design and build the storefront theme for desktop and mobile."
+      },
+      {
+        "id": "S4",
+        "title": "CRM integration",
+        "description": "Send customer and order events to the existing CRM."
+      },
+      {
+        "id": "S5",
+        "title": "SEO migration",
+        "description": "Keep search rankings through the move: redirects, metadata and structured data."
+      },
+      {
+        "id": "S6",
+        "title": "Quality assurance",
+        "description": "Functional, regression and user acceptance testing before launch."
+      },
+      {
+        "id": "S7",
+        "title": "Project management",
+        "description": "Planning, weekly status reporting and launch coordination."
+      }
+    ],
+    "line_items": [
+      {
+        "id": "L1",
+        "scope_item_id": "S1",
+        "category": "setup",
+        "description": "Store configuration and catalog structure",
+        "hours": "45.00",
+        "rate": "140.00"
+      },
+      {
+        "id": "L2",
+        "scope_item_id": "S1",
+        "category": "setup",
+        "description": "Checkout, tax and payment settings",
+        "hours": "27.50",
+        "rate": "140.00"
+      },
+      {
+        "id": "L3",
+        "scope_item_id": "S2",
+        "category": "migration",
+        "description": "Product and category import",
+        "hours": "67.00",
+        "rate": "125.00"
+      },
+      {
+        "id": "L4",
+        "scope_item_id": "S2",
+        "category": "migration",
+        "description": "Customer and order history import",
+        "hours": "45.50",
+        "rate": "125.00"
+      },
+      {
+        "id": "L5",
+        "scope_item_id": "S3",
+        "category": "theme",
+        "description": "Theme design",
+        "hours": "45.00",
+        "rate": "130.00"
+      },
+      {
+        "id": "L6",
+        "scope_item_id": "S3",
+        "category": "theme",
+        "description": "Theme build and responsive testing",
+        "hours": "95.00",
+        "rate": "130.00"
+      },
+      {
+        "id": "L7",
+        "scope_item_id": "S4",
+        "category": "integration",
+        "description": "Customer and order sync to the CRM",
+        "hours": "63.50",
+        "rate": "150.00"
+      },
+      {
+        "id": "L8",
+        "scope_item_id": "S5",
+        "category": "seo",
+        "description": "URL redirect map",
+        "hours": "31.00",
+        "rate": "120.00"
+      },
+      {
+        "id": "L9",
+        "scope_item_id": "S5",
+        "category": "seo",
+        "description": "Metadata and structured data carry-over",
+        "hours": "18.50",
+        "rate": "120.00"
+      },
+      {
+        "id": "L10",
+        "scope_item_id": "S6",
+        "category": "qa",
+        "description": "Functional and regression testing",
+        "hours": "56.50",
+        "rate": "100.00"
+      },
+      {
+        "id": "L11",
+        "scope_item_id": "S6",
+        "category": "qa",
+        "description": "User acceptance testing support",
+        "hours": "16.50",
+        "rate": "100.00"
+      },
+      {
+        "id": "L12",
+        "scope_item_id": "S7",
+        "category": "pm",
+        "description": "Project management and reporting",
+        "hours": "42.50",
+        "rate": "135.00"
+      }
+    ],
+    "assumptions": [
+      "[prose pending: written in P3]"
+    ],
+    "risks": [],
+    "exclusions": [
+      "Third-party licence and hosting fees."
+    ],
+    "stated_totals": {
+      "total_hours": "553.50",
+      "total_usd": "70915.00"
+    }
+  },
+  "prose_status": "placeholder"
+}

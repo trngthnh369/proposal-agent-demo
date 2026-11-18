@@ -1,0 +1,145 @@
+{
+  "id": "L022",
+  "client_name": "Ember Compass Demo Store",
+  "industry": "sporting goods",
+  "source_platform": "bigcommerce",
+  "target_platform": "magento",
+  "sku_count": 2700,
+  "capability_by_scope_item": {
+    "S1": "platform_setup",
+    "S2": "data_migration",
+    "S3": "theme_build",
+    "S4": "payment_integration",
+    "S5": "qa",
+    "S6": "project_management"
+  },
+  "proposal": {
+    "summary": "[prose pending: written in P3]",
+    "scope_items": [
+      {
+        "id": "S1",
+        "title": "Platform setup",
+        "description": "Configure the new store: catalog structure, checkout, taxes and staff accounts."
+      },
+      {
+        "id": "S2",
+        "title": "Data migration",
+        "description": "Move products, customers and order history from the current platform."
+      },
+      {
+        "id": "S3",
+        "title": "Theme design and build",
+        "description": "Design and build the storefront theme for desktop and mobile."
+      },
+      {
+        "id": "S4",
+        "title": "Payment gateway integration",
+        "description": "Connect and test the payment gateway, refunds included."
+      },
+      {
+        "id": "S5",
+        "title": "Quality assurance",
+        "description": "Functional, regression and user acceptance testing before launch."
+      },
+      {
+        "id": "S6",
+        "title": "Project management",
+        "description": "Planning, weekly status reporting and launch coordination."
+      }
+    ],
+    "line_items": [
+      {
+        "id": "L1",
+        "scope_item_id": "S1",
+        "category": "setup",
+        "description": "Store configuration and catalog structure",
+        "hours": "28.00",
+        "rate": "140.00"
+      },
+      {
+        "id": "L2",
+        "scope_item_id": "S1",
+        "category": "setup",
+        "description": "Checkout, tax and payment settings",
+        "hours": "27.50",
+        "rate": "140.00"
+      },
+      {
+        "id": "L3",
+        "scope_item_id": "S2",
+        "category": "migration",
+        "description": "Product and category import",
+        "hours": "66.00",
+        "rate": "125.00"
+      },
+      {
+        "id": "L4",
+        "scope_item_id": "S2",
+        "category": "migration",
+        "description": "Customer and order history import",
+        "hours": "29.00",
+        "rate": "125.00"
+      },
+      {
+        "id": "L5",
+        "scope_item_id": "S3",
+        "category": "theme",
+        "description": "Theme design",
+        "hours": "60.00",
+        "rate": "130.00"
+      },
+      {
+        "id": "L6",
+        "scope_item_id": "S3",
+        "category": "theme",
+        "description": "Theme build and responsive testing",
+        "hours": "112.50",
+        "rate": "130.00"
+      },
+      {
+        "id": "L7",
+        "scope_item_id": "S4",
+        "category": "integration",
+        "description": "Payment gateway setup and testing",
+        "hours": "22.00",
+        "rate": "150.00"
+      },
+      {
+        "id": "L8",
+        "scope_item_id": "S5",
+        "category": "qa",
+        "description": "Functional and regression testing",
+        "hours": "51.50",
+        "rate": "100.00"
+      },
+      {
+        "id": "L9",
+        "scope_item_id": "S5",
+        "category": "qa",
+        "description": "User acceptance testing support",
+        "hours": "16.00",
+        "rate": "100.00"
+      },
+      {
+        "id": "L10",
+        "scope_item_id": "S6",
+        "category": "pm",
+        "description": "Project management and reporting",
+        "hours": "37.00",
+        "rate": "135.00"
+      }
+    ],
+    "assumptions": [
+      "[prose pending: written in P3]"
+    ],
+    "risks": [],
+    "exclusions": [
+      "Third-party licence and hosting fees."
+    ],
+    "stated_totals": {
+      "total_hours": "449.50",
+      "total_usd": "57115.00"
+    }
+  },
+  "prose_status": "placeholder"
+}
