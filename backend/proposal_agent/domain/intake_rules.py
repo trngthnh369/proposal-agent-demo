@@ -36,12 +36,14 @@ _PLATFORMS: tuple[tuple[Platform, re.Pattern[str]], ...] = (
 )
 _CUE_WINDOW = 40
 _ARTICLE = r"(?:(?:a|an|the|our|its|their)\s+)?"
-# Strong cues decide on their own; weak source cues ("on", "our") only fill a slot no strong cue
-# took, so "launch on Shopify Plus, from Magento" keeps Magento as the source.
-_TARGET_CUE = re.compile(
-    rf"(?:\b(?:to|onto|into|new)\s+{_ARTICLE}"
-    rf"|\b(?:build|launch|set\s+up|create|develop)\w*\s+(?:\w+\s+){{0,3}}(?:on|using|with)"
-    rf"\s+{_ARTICLE})$",
+# Cue priority, highest first (see `_platforms`): direction words ("to", "from") decide on their
+# own; an intent verb ("build ... on X") can only fill an empty target; weak source cues ("on",
+# "our") can only fill an empty source. The verb forms are present or -ing only, so "we created
+# our store using Magento" describes the old store and does not make Magento the target.
+_TARGET_CUE = re.compile(rf"\b(?:to|onto|into|new)\s+{_ARTICLE}$", _FLAGS)
+_VERB_TARGET_CUE = re.compile(
+    rf"\b(?:build|building|launch|launching|set\s+up|setting\s+up|create|creating|develop"
+    rf"|developing)\s+(?:\w+\s+){{0,3}}(?:on|using|with)\s+{_ARTICLE}$",
     _FLAGS,
 )
 _STRONG_SOURCE_CUE = re.compile(
@@ -56,8 +58,9 @@ _WEAK_SOURCE_CUE = re.compile(
 # and the gaps, because two adjacent unbounded `\s*` around an optional group backtrack
 # quadratically (a 20,000-space brief took about 30 s).
 _SKU = re.compile(
-    r"(?<![\d.,-])(?<!\d\s)"
-    r"(\d{1,3}(?:,\d{3}){1,3}|\d{1,3}(?:\.\d{3}){1,3}|\d{1,9}(?:\.\d{1,3})?)"
+    r"(?<![\d.,-])"
+    r"(\d{1,3}(?:,\d{3}){1,3}|\d{1,3}(?:\.\d{3}){1,3}|\d{1,3}(?: \d{3}){1,3}(?!\d)"
+    r"|\d{1,9}(?:\.\d{1,3})?)"
     r"\s{0,3}(k\b|thousand\b)?\s{0,3}(?:(?:active|live)\s{1,3})?(?:skus?|products?|items)\b",
     _FLAGS,
 )
@@ -69,8 +72,10 @@ _APOSTROPHE = f"['{chr(0x2019)}]?"
 _NEGATED = re.compile(
     rf"\b(?:no\s+need\s+for|no\s+longer\s+need|no|without"
     rf"|(?:do|does|did|would|could)(?:\s+not|n{_APOSTROPHE}t)\s+need"
-    rf"|(?:will\s+not|won{_APOSTROPHE}t)\s+need|not\s+(?:need|want|require))\s+"
-    rf"(?:(?:a|an|any|the|new|custom|more|data|separate|extra|further)\s+){{0,2}}"
+    rf"|(?:will\s+not|won{_APOSTROPHE}t)\s+need|not\s+(?:need|want|require)"
+    rf"|not\s+looking\s+to)\s+"
+    rf"(?:to\s+(?:build|develop|create|do)\s+)?"
+    rf"(?:(?:a|an|any|the|new|custom|more|data|separate|extra|further|our|own)\s+){{0,2}}"
     rf"(?:migrat\w*|imports?|redesign\w*|themes?|seo|redirects?"
     rf"|(?:(?:native|ios|android|mobile)\s+)*apps?|(?:paid\s+)?ads|hardware"
     rf"|(?:product\s+)?photo\w*|erp|crm|pim)\b",
@@ -195,29 +200,33 @@ def extract_intake(text: str) -> IntakeResult:
 def _platforms(brief: str) -> tuple[Platform | None, Platform | None]:
     """Source and target platform from cue words just before each mention.
 
-    Pass 1 applies strong cues ("to", "from", "build ... on"), pass 2 lets weak source cues
-    ("on", "our") fill an empty source slot, and mentions still unassigned fill the remaining
-    slots in text order: with two platforms the first is the source; a single platform with no
-    cue is the target (the platform the agency builds).
+    Pass 1 applies direction cues ("to", "from"); pass 2 lets an intent verb ("build ... on")
+    fill an empty target; pass 3 lets weak source cues ("on", "our") fill an empty source. The
+    mentions still unassigned fill the remaining slots in text order: with two platforms the
+    first is the source; a single platform with no cue is the target (the platform the agency
+    builds).
     """
     mentions = sorted(
         (match.start(), platform)
         for platform, pattern in _PLATFORMS
         for match in pattern.finditer(brief)
     )
+    cues = [(platform, brief[max(0, start - _CUE_WINDOW) : start]) for start, platform in mentions]
     source: Platform | None = None
     target: Platform | None = None
-    weak: list[Platform] = []
-    for start, platform in mentions:
-        before = brief[max(0, start - _CUE_WINDOW) : start]
+    for platform, before in cues:
         if target is None and _TARGET_CUE.search(before):
             target = platform
         elif source is None and _STRONG_SOURCE_CUE.search(before):
             source = platform
-        elif _WEAK_SOURCE_CUE.search(before):
-            weak.append(platform)
+    if target is None:
+        target = next(
+            (p for p, before in cues if p != source and _VERB_TARGET_CUE.search(before)), None
+        )
     if source is None:
-        source = next((p for p in weak if p != target), None)
+        source = next(
+            (p for p, before in cues if p != target and _WEAK_SOURCE_CUE.search(before)), None
+        )
 
     remaining: list[Platform] = []
     for _, platform in mentions:
@@ -248,8 +257,9 @@ def _sku_count(brief: str) -> int | None:
 
 
 def _parse_count(number: str, multiplier: str | None) -> int:
-    if multiplier is None and re.fullmatch(r"\d{1,3}(?:[.,]\d{3})+", number):
-        number = re.sub(r"[.,]", "", number)
+    # Space-grouped thousands are always grouping ("3 000"); with a "k" a dot is a decimal point.
+    if " " in number or (multiplier is None and re.fullmatch(r"\d{1,3}(?:[.,]\d{3})+", number)):
+        number = re.sub(r"[., ]", "", number)
     value = Decimal(number.replace(",", ""))
     if multiplier is not None:
         value *= 1000

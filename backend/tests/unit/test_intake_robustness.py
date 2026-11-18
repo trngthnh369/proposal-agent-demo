@@ -84,7 +84,10 @@ def test_build_using_a_platform_makes_it_the_target() -> None:
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        ("We sell 3 000 skus", None),
+        ("We sell 3 000 skus", 3000),
+        ("2 400 products, about 1 200 more later", 2400),
+        # Known limit: "phase 2 400 SKUs" reads as 2,400 (same shape as "3 000 SKUs").
+        ("In 2024 800 SKUs were added", 800),
         ("-5 skus", None),
         ("50 new products and 5,000 SKUs in total", 5000),
     ],
@@ -95,3 +98,46 @@ def test_sku_count_edge_formats(text: str, expected: int | None) -> None:
 
 def test_selling_hardware_is_not_a_hardware_request() -> None:
     assert extract_intake("We sell hardware and need a Shopify store.").out_of_scope_requests == ()
+
+
+@pytest.mark.parametrize(
+    ("text", "source", "target"),
+    [
+        (
+            "We created our store using Magento years ago and now want to move to Shopify.",
+            "magento",
+            "shopify",
+        ),
+        (
+            "Our agency developed the site with Magento. We want to migrate to Shopify Plus.",
+            "magento",
+            "shopify_plus",
+        ),
+        ("We developed our store on Magento in 2019 and want Shopify.", "magento", "shopify"),
+        (
+            "Our current store was created with WooCommerce; migrate to Shopify.",
+            "woocommerce",
+            "shopify",
+        ),
+        ("Create a migration plan with Magento to Shopify", "magento", "shopify"),
+        (
+            "Our developers created a custom module with Magento 2; we plan to move to BigCommerce",
+            "magento",
+            "bigcommerce",
+        ),
+    ],
+)
+def test_past_tense_build_verbs_do_not_steal_the_target(
+    text: str, source: str, target: str
+) -> None:
+    result = extract_intake(text)
+    assert (result.source_platform, result.target_platform) == (source, target)
+
+
+def test_negated_erp_build_and_migration() -> None:
+    erp = extract_intake("We don't need to build an ERP, just a theme refresh.")
+    assert erp.out_of_scope_requests == ()
+    assert (
+        "data_migration"
+        not in extract_intake("Not looking to migrate; we want a redesign.").requested_capabilities
+    )
