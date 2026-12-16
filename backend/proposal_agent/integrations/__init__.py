@@ -1,1 +1,1 @@
-"""Delivery to external systems: the protocol here (P4), Jira and CRM clients in P5."""
+"""Delivery to external systems: the seam (`delivery`), Jira and CRM clients (`client`)."""

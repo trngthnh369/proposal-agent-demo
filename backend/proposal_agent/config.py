@@ -84,6 +84,18 @@ class Settings(BaseSettings):
     run_deadline_mock_s: float = Field(default=30.0, gt=0)
     run_deadline_live_s: float = Field(default=300.0, gt=0)
 
+    # P5 delivery (CC4). The destination is fixed by configuration, never by a payload; the
+    # route paths live in the clients. The service credential is a demo value set in
+    # docker-compose.yml; it has no default here, and building the delivery client without it
+    # fails loudly (`integrations.client.open_delivery`).
+    integrations_base_url: str = "http://mock-integrations:8000"
+    mock_service_token: SecretStr | None = None
+    jira_project_key: str = Field(default="DEMO", pattern=r"^[A-Z][A-Z0-9]{1,9}$")
+    delivery_max_attempts: int = Field(default=4, ge=1, le=10)
+    delivery_backoff_s: float = Field(default=0.25, ge=0, le=10)
+    delivery_backoff_max_s: float = Field(default=2.0, ge=0, le=60)
+    delivery_timeout_s: float = Field(default=10.0, gt=0, le=120)
+
     # P3 retrieval tunables. The minimum cosine was measured with bge-small-en-v1.5 over the
     # sample and probe briefs (ADR-003): in-domain >= 0.73, no-shared-keyword paraphrase 0.69,
     # adjacent off-domain 0.63, recipe 0.44.

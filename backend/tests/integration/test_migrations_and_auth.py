@@ -49,7 +49,7 @@ def test_upgrade_creates_the_schema_and_is_a_no_op_when_repeated(scratch_db: Scr
         version = conn.execute("SELECT version_num FROM alembic_version").fetchall()
     assert APP_TABLES <= tables
     assert dims == (16,)  # the column follows the dimension handed over by the startup
-    assert version == [("0001_initial",)]
+    assert version == [("0002_mock_records",)]
 
 
 def test_role_creation_is_idempotent_across_two_bootstraps_on_one_cluster(
@@ -73,12 +73,12 @@ def test_role_creation_is_idempotent_across_two_bootstraps_on_one_cluster(
 def test_mock_svc_works_in_the_mock_schema_only(scratch_db: ScratchDb) -> None:
     scratch_db.migrate(16)
     with psycopg.connect(scratch_db.url, autocommit=True) as owner:
-        owner.execute("CREATE TABLE mock.records (id TEXT PRIMARY KEY)")
+        owner.execute("CREATE TABLE mock.scratch (id TEXT PRIMARY KEY)")
         owner.execute("CREATE TABLE public.checkpoints (thread_id TEXT)")
 
     with psycopg.connect(_mock_svc_url(scratch_db), autocommit=True) as conn:
-        conn.execute("INSERT INTO mock.records VALUES ('r1')")
-        assert conn.execute("SELECT count(*) FROM mock.records").fetchone() == (1,)
+        conn.execute("INSERT INTO mock.scratch VALUES ('r1')")
+        assert conn.execute("SELECT count(*) FROM mock.scratch").fetchone() == (1,)
         denied = [
             "SELECT * FROM public.library_chunks",
             "SELECT * FROM public.runs",

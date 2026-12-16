@@ -3,6 +3,88 @@
 Append-only running log of what each phase left in place, decisions taken and anything the
 next phase has to watch out for. One section per phase; latest first.
 
+## P5 - Review service and idempotent delivery (2026-12-16)
+
+What landed
+
+- **Review service** (`runs/review.py`, CC2): `ReviewService.submit(run_id, ReviewRequest)`
+  returns a `ReviewResult(status_code, body, decision_id, replayed)` that P6 serves as is.
+  Order: `reject` with edits -> 422; replay of `(run_id, submission_id)` (same request hash
+  -> 200 with the stored response whatever the run status; other hash -> 409); run must be
+  `awaiting_review` at `expected_version` with the checkpoint at the review interrupt -> else
+  409; decision table on the checkpoint state (`CheckpointReviewSource`: the intake, hours
+  ranges and stored gate results the graph re-checks after resume) -> 409 with
+  `gate_results` (blocking) or `advisory_results` (flags without `advisory_override`); then
+  ONE transaction inserts the decision row and THEN calls `transitions.claim_for_resume`.
+  A unique-key conflict re-reads the winner's row; a 0-row claim rolls the decision row back
+  and re-checks replay before the 409. `RunScheduler.resume(run_id, decision_id)` runs only
+  after commit and never on a replay. The request hash covers the validated canonical
+  request without the submission id. The stored response holds `status: resuming` and the
+  candidate version, never the outcome.
+- **Delivery clients** (`integrations/`): `http.post_json` retries 5xx and
+  `httpx.TransportError` with capped exponential backoff and an injectable sleep; any other
+  non-2xx raises `DeliveryError` at once (no response body in messages). `jira.JiraClient`
+  (epic, then a `Task` per scope item with `parent` = the epic key, entity property naming run,
+  proposal, version, item) and `crm.CrmClient` (deal webhook naming the epic).
+  `client.build_delivery(settings, http)` / `open_delivery(settings)` build
+  `IntegrationDelivery`; destinations come from `Settings.integrations_base_url` (redirects
+  off), the credential from `MOCK_SERVICE_TOKEN` (missing -> `ValueError`, not a silent default).
+- **`create_tasks`** now passes `proposal_id` and `version` on every `DeliveryCall`, puts the
+  epic's external id into issue and deal payloads after the epic call (an epic replay returns
+  the same id, so retries send identical payloads), and adds a 500-character excerpt of the
+  stored brief to the epic payload.
+- **Mock service** (`mock-integrations/app.py`, run with `uvicorn app:create_app --factory`):
+  Jira-like `POST /rest/api/3/issue` and `POST /webhooks/deal` behind
+  `Authorization: Bearer <MOCK_SERVICE_TOKEN>` (checked before the body) and a required
+  `Idempotency-Key`; strict request models; record + idempotency entry in one transaction in
+  `mock.records` / `mock.idempotency_keys`; fingerprint = sha256 over route and canonical
+  validated body; same key and fingerprint -> stored response with `Idempotent-Replayed: true`
+  (also for a racing duplicate), other fingerprint -> 422. `GET /?run_id=` renders through
+  Jinja2 with autoescape. `/_fail_next?mode=before|after_commit&target=epic|issue|deal` exists
+  only with `MOCK_FAULTS_ENABLED=true`, needs the credential, and arms one fault per target;
+  `after_commit` answers 502 after the commit (an ASGI app cannot drop the socket; the client
+  retry is the same). `/healthz` is 503 until the `mock` tables are reachable.
+- **Migration `0002_mock_records`**: the two `mock` tables and `mock.record_seq`; `mock_svc`
+  gets DML through the 0001 default privileges. The P3 test table is renamed `mock.scratch`.
+- **Compose**: `mock-integrations` reads `demo-credentials.conf` but `POSTGRES_PASSWORD` is
+  blanked for it, connects as `mock_svc` from `DB_*` parts (not a `DATABASE_URL`: compose cannot
+  interpolate env_file values), depends on a healthy `api`. The demo service credential is one
+  YAML anchor in `docker-compose.yml` shared by `api` and the mock. `compose-smoke.sh` asserts
+  403 for browser POSTs to `/mock/rest/api/3/issue` and `/mock/webhooks/deal`.
+- **Tests**: `tests/integration/test_review_delivery.py` (20 cases: real clients against the
+  mock app in process over `httpx.ASGITransport`, connected as `mock_svc`; every CC2 row,
+  concurrency including a unique-conflict race proven by a lock wait in `pg_stat_activity`, `before` / `after_commit` faults,
+  a `delivery_failed` run retried with identical fingerprints, racing duplicate keys, escaped
+  `<script>`, missing credential); `tests/unit/test_integrations.py`; the mock's own unit tests
+  (`mock-integrations/test_app.py`, in-memory store, no database) stay in its CI job. The
+  backend dev group gained `jinja2` so the suite can import the mock app
+  (`tests/support/mock_app.py`).
+
+Obligations P5 leaves for later phases
+
+- **P6**: serve `POST /api/runs/{id}/review` by validating `ReviewRequest` (FastAPI's 422 for a
+  malformed body) and returning `ReviewResult.status_code` / `body`; implement `RunScheduler`
+  with the executor (enqueue, do not await the segment in the request). Build the delivery
+  client with `open_delivery(settings)` in the lifespan. Recovery of a `resuming` run uses the
+  stored decision id; this is also the only re-drive when `RunScheduler.resume` fails after
+  the commit (the run stays `resuming`, and a client retry only replays). Before recovered
+  delivery, poll the mock's `/healthz` (bounded, CC1).
+  Add the `delivery_failed -> delivering` transition (tests set the status directly today).
+- **P6/P7**: 409 bodies carry `error` codes (`run_not_awaiting_review_at_expected_version`,
+  `submission_id_reused_with_a_different_request`, `blocking_gates_failed`,
+  `advisory_override_required`), 422 `edits_not_allowed_on_reject` /
+  `edits_do_not_form_a_valid_proposal`, 404 `run_not_found` (run ids are canonicalised, so
+  the checkpoint thread id always matches), plus `gate_results`, `advisory_results` or `status` /
+  `current_version`; the UI maps them.
+- **P10**: the delivery clients fail at once on any 4xx, including 408 and 429; a real
+  rate-limited integration would want those retried with backoff (CC4 asks only for 5xx and
+  connection loss).
+- **P8**: the api still connects as the postgres superuser (P3 note), so the `mock_svc`
+  boundary holds against an honest mock only. `MOCK_DB_PASSWORD` rotation on a persistent
+  volume still needs `docker compose down -v`.
+- **P9**: faults are reachable only with `MOCK_FAULTS_ENABLED=true` and the credential; eval
+  runs that need them must start the mock with that setting (compose keeps it off).
+
 ## P4 - Graph on mock (2026-12-16)
 
 What landed

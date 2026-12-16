@@ -7,6 +7,12 @@
 # recreated once: `docker compose down -v` (noted in README.md and docs/phase-handoff.md).
 name: proposal-agent
 
+# Demo service credential for the mock Jira/CRM write routes (P5, CC4). Like the demo database
+# passwords it is a public demo value, not a secret: the mock service publishes no port and the
+# browser reaches it only through nginx, which allows GET only. One anchor, used by api (the
+# delivery clients) and mock-integrations.
+x-mock-service-token: &mock-service-token demo-mock-service-credential
+
 services:
   db:
     image: pgvector/pgvector:pg17
@@ -45,6 +51,7 @@ services:
       # Connection parts; the password comes from demo-credentials.conf. The startup migration also sets
       # the `mock_svc` role password from MOCK_DB_PASSWORD in demo-credentials.conf (CC4).
       DB_HOST: db
+      MOCK_SERVICE_TOKEN: *mock-service-token
       # The embedding model id, revision, cache dir and offline flags come from the image
       # (backend/Dockerfile ENV, ADR-003): the weights baked into it are the only valid pin.
     depends_on:
@@ -67,10 +74,21 @@ services:
     image: proposal-agent/mock-integrations:local
     build:
       context: mock-integrations
-    # No database settings yet: the mock service starts using the `mock` schema as `mock_svc`
-    # in P5, which wires DB_* parts and MOCK_DB_PASSWORD (from demo-credentials.conf) at that point.
+    # Connects as `mock_svc` to the `mock` schema only (CC4); the URL is built from parts and
+    # MOCK_DB_PASSWORD comes from demo-credentials.conf. That file also holds the superuser
+    # password, which this service must never hold: it is blanked below and the app never
+    # reads it. Faults (`/_fail_next`) stay off here; only tests enable them.
+    env_file:
+      - demo-credentials.conf
+    environment:
+      DB_HOST: db
+      DB_NAME: proposal_agent
+      DB_USER: mock_svc
+      POSTGRES_PASSWORD: ""
+      MOCK_SERVICE_TOKEN: *mock-service-token
+    # The `mock` tables and the `mock_svc` role exist only after the api migrations ran.
     depends_on:
-      db:
+      api:
         condition: service_healthy
     security_opt:
       - no-new-privileges:true

@@ -1,8 +1,14 @@
-"""The delivery seam used by `create_tasks` (CC4); P5 implements it with Jira and CRM clients.
+"""The delivery seam used by `create_tasks` (CC4); `client.IntegrationDelivery` implements it.
 
 One call per external record: the epic, one issue per scope item, one CRM deal update. Each
 call carries its own idempotency key `proposal_id:version:target:item_id`, so a retry after a
 partial failure never duplicates a record.
+
+Payload contract (built by `graph.build.create_tasks` from the persisted approved version):
+- epic: `summary`, `brief_excerpt`;
+- issue: `title`, `description`, `hours`, `epic_key` (the epic's external id; an epic replay
+  returns the same id, so a retry sends identical issue payloads);
+- deal: `total_hours`, `total_usd`, `epic_key`.
 """
 
 from __future__ import annotations
@@ -25,6 +31,8 @@ class DeliveryTarget(StrEnum):
 @dataclass(frozen=True)
 class DeliveryCall:
     run_id: str
+    proposal_id: str
+    version: int
     target: DeliveryTarget
     item_id: str
     idempotency_key: str

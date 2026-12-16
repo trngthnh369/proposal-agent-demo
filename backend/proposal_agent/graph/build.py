@@ -24,7 +24,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -93,6 +93,7 @@ DECISION_REJECT = "reject"
 REASON_VALIDATION = "validation_failed: no schema-valid draft after 3 attempts"
 REASON_CANDIDATE_GATES = "candidate_rejected_by_gates: the approved version fails its gates"
 _MAX_ERROR_CHARS = 300
+BRIEF_EXCERPT_CHARS = 500
 
 Node = Callable[[RunState], Awaitable[dict[str, Any]]]
 
@@ -342,8 +343,15 @@ class _Nodes:
                 advisory_override=bool(state.get("advisory_override")),
             )
         refs = []
-        for call in _delivery_calls(run_id, proposal_id, version, proposal):
+        epic_key: str | None = None
+        for call in _delivery_calls(run_id, proposal_id, version, proposal, state["brief"]):
+            if call.target is not DeliveryTarget.EPIC:
+                # Issues hang under the epic and the deal names it. An epic replay returns
+                # the same external id, so a retry rebuilds identical payloads (CC4).
+                call = replace(call, payload={**call.payload, "epic_key": epic_key})
             ref = await self._deps.delivery.create(call)
+            if ref.target is DeliveryTarget.EPIC:
+                epic_key = ref.external_id
             refs.append(
                 {"target": ref.target.value, "item_id": ref.item_id, "external_id": ref.external_id}
             )
@@ -374,21 +382,33 @@ def _parse(raw: str, stop: StopReason) -> tuple[Proposal | None, list[str]]:
 
 
 def _delivery_calls(
-    run_id: str, proposal_id: str, version: int, proposal: Proposal
+    run_id: str, proposal_id: str, version: int, proposal: Proposal, brief: str
 ) -> list[DeliveryCall]:
-    """Epic, one issue per scope item, one deal update; payloads from the approved version."""
+    """Epic, one issue per scope item, one deal update; payloads from the approved version.
+
+    The epic also carries a deterministic excerpt of the run's stored brief, so the sales
+    context travels with it; the excerpt is the same on every retry.
+    """
     totals = derived_totals(proposal)
 
     def call(target: DeliveryTarget, item_id: str, payload: dict[str, Any]) -> DeliveryCall:
         return DeliveryCall(
             run_id=run_id,
+            proposal_id=proposal_id,
+            version=version,
             target=target,
             item_id=item_id,
             idempotency_key=idempotency_key(proposal_id, version, target, item_id),
             payload=payload,
         )
 
-    calls = [call(DeliveryTarget.EPIC, EPIC_ITEM_ID, {"summary": proposal.summary})]
+    calls = [
+        call(
+            DeliveryTarget.EPIC,
+            EPIC_ITEM_ID,
+            {"summary": proposal.summary, "brief_excerpt": _excerpt(brief)},
+        )
+    ]
     for scope in proposal.scope_items:
         lines = [line for line in proposal.line_items if line.scope_item_id == scope.id]
         calls.append(
@@ -410,3 +430,9 @@ def _delivery_calls(
         )
     )
     return calls
+
+
+def _excerpt(brief: str) -> str:
+    if len(brief) <= BRIEF_EXCERPT_CHARS:
+        return brief
+    return brief[: BRIEF_EXCERPT_CHARS - 3] + "..."
