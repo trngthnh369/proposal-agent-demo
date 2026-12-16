@@ -1,4 +1,4 @@
-"""FastAPI application factory."""
+"""FastAPI application factory. The lifespan boots the data plane before serving (P3)."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import psycopg
 from fastapi import Depends, FastAPI
 from fastapi.responses import JSONResponse
 
+from proposal_agent.api.lifespan import lifespan
 from proposal_agent.config import Settings, get_settings
 
 DB_PING_TIMEOUT_S = 3
@@ -30,7 +31,13 @@ def get_db_ping(settings: Annotated[Settings, Depends(get_settings)]) -> DbPing:
     return ping
 
 
-def create_app() -> FastAPI:
+def create_app(*, enable_lifespan: bool = True) -> FastAPI:
+    """Build the FastAPI app.
+
+    `enable_lifespan=False` is for tests that only exercise the HTTP layer without the
+    advisory lock, alembic upgrade and library seed. Production wiring always runs the full
+    lifespan.
+    """
     # Validate settings now, so a bad configuration (for example live mode without a key)
     # stops the process at startup instead of failing every request.
     get_settings()
@@ -39,7 +46,9 @@ def create_app() -> FastAPI:
         version="0.1.0",
         docs_url="/api/docs",
         openapi_url="/api/openapi.json",
+        lifespan=lifespan if enable_lifespan else None,
     )
+    app.state.ready = False
 
     @app.get("/api/healthz")
     async def healthz(
@@ -47,12 +56,14 @@ def create_app() -> FastAPI:
         db_ping: Annotated[DbPing, Depends(get_db_ping)],
     ) -> JSONResponse:
         db_ok = await db_ping()
+        ready = getattr(app.state, "ready", False)
         body = {
-            "status": "ok" if db_ok else "degraded",
+            "status": "ok" if (db_ok and ready) else "degraded",
             "mode": settings.app_mode.value,
             "db": "ok" if db_ok else "error",
+            "ready": ready,
         }
-        return JSONResponse(body, status_code=200 if db_ok else 503)
+        return JSONResponse(body, status_code=200 if (db_ok and ready) else 503)
 
     return app
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 from pydantic import ValidationError
+from sqlalchemy import make_url
 
 from proposal_agent.config import AppMode, LlmProvider, Settings
 
@@ -64,3 +65,27 @@ def test_empty_values_from_env_example_fall_back_to_defaults(
 def test_brief_limits_must_be_ordered() -> None:
     with pytest.raises(ValidationError):
         _settings(brief_min_chars=500, brief_max_chars=100)
+
+
+def test_database_passwords_are_required(monkeypatch: pytest.MonkeyPatch) -> None:
+    # No literal default: outside the test env (which loads demo-credentials.conf) a missing
+    # value fails.
+    monkeypatch.delenv("POSTGRES_PASSWORD", raising=False)
+    monkeypatch.delenv("MOCK_DB_PASSWORD", raising=False)
+    with pytest.raises(ValidationError) as excinfo:
+        _settings()
+    message = str(excinfo.value)
+    assert "postgres_password" in message
+    assert "mock_db_password" in message
+
+
+def test_database_url_is_built_from_parts_with_escaping(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("POSTGRES_PASSWORD", "p@ss:w/rd #1")
+    url = make_url(_settings(db_host="db.internal", db_port=6543).database_url.get_secret_value())
+    assert (url.username, url.password, url.host, url.port) == (
+        "postgres",
+        "p@ss:w/rd #1",
+        "db.internal",
+        6543,
+    )
+    assert url.database == "proposal_agent"

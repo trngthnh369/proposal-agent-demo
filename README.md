@@ -15,6 +15,16 @@ docker compose up --build --wait
 Then open http://127.0.0.1:8080.
 No keys are needed: mock mode is the default and costs nothing.
 For live mode, copy `.env.example` to `.env` and fill in the keys it lists.
+The demo-only database passwords are in the tracked `demo-credentials.conf` (not secrets: the database
+never publishes a port); there is nothing to configure for them.
+
+### Upgrading from a pre-P3 clone
+
+P3 (2026-12-15) flipped Postgres from `trust` to `scram-sha-256` auth (CC4).
+`POSTGRES_HOST_AUTH_METHOD` is read by the postgres image only when a volume is first
+initialised, so an old volume keeps the old auth.
+Recreate the volume once: `docker compose down -v && docker compose up --build --wait`.
+The data in the volume is synthetic and is reseeded automatically on the next startup.
 
 ## Development
 

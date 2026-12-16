@@ -15,7 +15,7 @@
     "S7": "project_management"
   },
   "proposal": {
-    "summary": "[prose pending: written in P3]",
+    "summary": "Lumen Canyon Demo Store is a beauty retailer migrating its catalog from Shopify to Magento, with roughly 13,100 SKUs in play. The scope covers a fresh platform setup, a product and order history migration, a new storefront theme for desktop and mobile, a feed from the catalog PIM into the store, an SEO migration that preserves canonical URLs and redirects, a round of functional, regression and user acceptance testing and coordinated planning and weekly status reporting. Beauty requires strong metadata for shade and ingredient fields, so the PIM feed drives the storefront attributes.",
     "scope_items": [
       {
         "id": "S1",
@@ -152,7 +152,10 @@
       }
     ],
     "assumptions": [
-      "[prose pending: written in P3]"
+      "The Shopify to Magento platform move is a one-off migration with a single cutover window, not a dual-run.",
+      "staging and production store accounts can be created with the client's billing in place.",
+      "the current catalog export is complete and the field mapping has already been reviewed with the client.",
+      "brand guidelines, approved logo files and a sample set of hero images are supplied before the design kickoff."
     ],
     "risks": [],
     "exclusions": [
@@ -163,5 +166,5 @@
       "total_usd": "82715.00"
     }
   },
-  "prose_status": "placeholder"
+  "prose_status": "frozen"
 }

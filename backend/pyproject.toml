@@ -9,6 +9,13 @@ dependencies = [
     "pydantic>=2.12",
     "pydantic-settings>=2.11",
     "psycopg[binary,pool]>=3.3.9",
+    # P3 schema and seed.
+    "sqlalchemy>=2.0",
+    "alembic>=1.13",
+    "pgvector>=0.3",
+    "numpy>=1.26",
+    # P3 local embedder; the Dockerfile fetches the model weights at build time.
+    "fastembed>=0.3",
 ]
 
 [dependency-groups]
@@ -55,3 +62,4 @@ asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 # tests/support holds shared helpers, imported as `support.*`.
 pythonpath = ["tests"]
+markers = ["model: needs the pinned embedding model in MODEL_CACHE_DIR (tests/integration)"]

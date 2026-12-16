@@ -14,7 +14,7 @@
     "S6": "project_management"
   },
   "proposal": {
-    "summary": "[prose pending: written in P3]",
+    "summary": "Harbor Summit Demo Store is a pet supplies retailer migrating its catalog from WooCommerce to Shopify Plus, with roughly 1,800 SKUs in play. The scope covers a fresh platform setup, a product and order history migration, a two-way sync with the existing ERP for orders, stock and prices, a carrier integration for rates and labels, a round of functional, regression and user acceptance testing and coordinated planning and weekly status reporting. Small operation with a tight ERP scope, so most of the budget goes to data cleanup and the carrier integration.",
     "scope_items": [
       {
         "id": "S1",
@@ -130,7 +130,10 @@
       }
     ],
     "assumptions": [
-      "[prose pending: written in P3]"
+      "The WooCommerce to Shopify Plus platform move is a one-off migration with a single cutover window, not a dual-run.",
+      "staging and production store accounts can be created with the client's billing in place.",
+      "the current catalog export is complete and the field mapping has already been reviewed with the client.",
+      "the ERP credentials, test endpoint and sample payloads are available before build starts."
     ],
     "risks": [],
     "exclusions": [
@@ -141,5 +144,5 @@
       "total_usd": "54380.00"
     }
   },
-  "prose_status": "placeholder"
+  "prose_status": "frozen"
 }

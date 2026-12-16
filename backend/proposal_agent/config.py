@@ -8,9 +8,13 @@ from __future__ import annotations
 
 from enum import StrEnum
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import URL
+
+from proposal_agent.domain.schemas import RetrievalMode
 
 
 class AppMode(StrEnum):
@@ -23,6 +27,18 @@ class LlmProvider(StrEnum):
     OPENAI = "openai"
 
 
+# Defaults chosen so a clean clone starts in mock mode with no .env at all. Passwords have no
+# default here: the demo values live only in the tracked `demo-credentials.conf` (compose env_file).
+DEFAULT_DB_USER = "postgres"
+DEFAULT_DB_HOST = "db"
+DEFAULT_DB_NAME = "proposal_agent"
+DEFAULT_MODEL_CACHE_DIR = "/opt/models"
+DEFAULT_LIBRARY_EMBEDDING_MODEL = "BAAI/bge-small-en-v1.5"
+# Hugging Face snapshot commit of the fastembed weights for that model (ADR-003). The
+# Dockerfile ENV carries the same pair; `test_dockerfile_pins_the_settings_model` keeps them equal.
+DEFAULT_LIBRARY_EMBEDDING_REVISION = "aa8f8b060edb00e03bfdd08813a2949946c8ba55"
+
+
 class Settings(BaseSettings):
     # env_ignore_empty: `.env.example` lists every variable with an empty value, and an empty
     # value must mean "use the default", not an empty model name or key.
@@ -31,19 +47,33 @@ class Settings(BaseSettings):
     )
 
     app_mode: AppMode = AppMode.MOCK
-    # The compose db accepts local connections without a password: it has no published port
-    # and is reachable only on the internal compose network (see docker-compose.yml).
-    database_url: SecretStr = SecretStr("postgresql://postgres@db:5432/proposal_agent")
+    # Database connection, built from parts (`database_url`). The passwords are required and
+    # have no default: compose passes them from `demo-credentials.conf`, tests and CI read the
+    # same file, so a missing value fails at startup instead of falling back to a literal (CC4).
+    db_host: str = DEFAULT_DB_HOST
+    db_port: int = Field(default=5432, ge=1, le=65535)
+    db_name: str = DEFAULT_DB_NAME
+    db_user: str = DEFAULT_DB_USER
+    postgres_password: SecretStr
+    # Service-role password for the `mock_svc` role in the mock schema (CC4).
+    mock_db_password: SecretStr
 
     llm_provider: LlmProvider = LlmProvider.ANTHROPIC
     anthropic_model: str = "claude-sonnet-5-5"
     openai_model: str = "gpt-6-luna"
-    embedding_model: str = "openai/text-embedding-3-small"
+
+    # P3 switched embeddings from OpenRouter to a local fastembed model (owner decision
+    # 2026-12-15, ADR-003). Model id plus snapshot revision are the pin; the dimension is read
+    # from the loaded model, not from configuration.
+    library_embedding_model: str = DEFAULT_LIBRARY_EMBEDDING_MODEL
+    library_embedding_revision: str = DEFAULT_LIBRARY_EMBEDDING_REVISION
+    model_cache_dir: str = DEFAULT_MODEL_CACHE_DIR
 
     anthropic_api_key: SecretStr | None = None
     openai_api_key: SecretStr | None = None
     openrouter_api_key: SecretStr | None = None
     langsmith_api_key: SecretStr | None = None
+    langsmith_tracing: bool = False
 
     # CC5 limits.
     brief_min_chars: int = Field(default=20, ge=1)
@@ -53,10 +83,24 @@ class Settings(BaseSettings):
     run_deadline_mock_s: float = Field(default=30.0, gt=0)
     run_deadline_live_s: float = Field(default=300.0, gt=0)
 
+    # P3 retrieval tunables. The minimum cosine was measured with bge-small-en-v1.5 over the
+    # sample and probe briefs (ADR-003): in-domain >= 0.73, no-shared-keyword paraphrase 0.69,
+    # adjacent off-domain 0.63, recipe 0.44.
+    retrieval_min_cosine: float = Field(default=0.66, ge=0.0, le=1.0)
+    retrieval_parent_limit: int = Field(default=5, ge=1, le=50)
+    retrieval_candidates_per_mode: int = Field(default=25, ge=1, le=500)
+    # Test-only override; rejected by `_check` unless `testing_enabled` is also true (CC7).
+    retrieval_force_mode: RetrievalMode | None = None
+    testing_enabled: bool = False
+
     @model_validator(mode="after")
     def _check(self) -> Settings:
         if self.brief_min_chars > self.brief_max_chars:
             raise ValueError("brief_min_chars must not exceed brief_max_chars")
+        if self.retrieval_candidates_per_mode < self.retrieval_parent_limit:
+            raise ValueError("retrieval_candidates_per_mode must be >= retrieval_parent_limit")
+        if self.retrieval_force_mode is not None and not self.testing_enabled:
+            raise ValueError("RETRIEVAL_FORCE_MODE needs TESTING_ENABLED=1 (CC7)")
         if self.app_mode is AppMode.LIVE:
             key = {
                 LlmProvider.ANTHROPIC: self.anthropic_api_key,
@@ -79,6 +123,23 @@ class Settings(BaseSettings):
         if self.app_mode is AppMode.LIVE:
             return self.run_deadline_live_s
         return self.run_deadline_mock_s
+
+    @property
+    def database_url(self) -> SecretStr:
+        """libpq URL assembled from the parts; URL.create escapes every component."""
+        url = URL.create(
+            "postgresql",
+            username=self.db_user,
+            password=self.postgres_password.get_secret_value(),
+            host=self.db_host,
+            port=self.db_port,
+            database=self.db_name,
+        )
+        return SecretStr(url.render_as_string(hide_password=False))
+
+    @property
+    def model_cache_path(self) -> Path:
+        return Path(self.model_cache_dir)
 
 
 @lru_cache(maxsize=1)

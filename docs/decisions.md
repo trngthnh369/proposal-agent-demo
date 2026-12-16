@@ -19,14 +19,17 @@ Status values: Accepted (evidence in hand), Accepted (offline) - provisional (de
 
 `spikes/test_spike1_dependencies.py` fails if an upgrade drops below these versions, or when crewai lifts its openai cap.
 
-## ADR-001 LangGraph orchestrates; CrewAI is an alternative drafter
+## ADR-001 LangGraph orchestrates; CrewAI alternative drafter (Deferred post-ship)
 
-Status: Accepted.
+Status: Accepted for LangGraph. The CrewAI alternative drafter is **Deferred (post-ship)** by
+owner decision 2026-12-15: the first public release ships the native drafter only. The
+`Drafter` seam stays in the graph so a crew drafter can be added later without touching the
+graph itself.
 
 Context: the brief asks for LangGraph or CrewAI with a justification, a human approval step, and code quality gates around the model output.
 
 Decision: LangGraph owns the run: intake, retrieval, drafting, validation with bounded retries, gates, the review interrupt, edits and delivery.
-CrewAI appears only as a second implementation of the `draft` step (an estimator agent and a reviewer agent), behind the same schema, gates and review, so the eval can compare the two drafters on equal terms.
+CrewAI was planned as a second implementation of the `draft` step, behind the same schema, gates and review (CrewAI parts of the plan are deferred: see above).
 
 Why:
 - The run needs explicit, testable control flow (retry limits, two gate tiers, a review loop); a state graph expresses that directly, while a crew's control flow lives inside the framework.
@@ -53,19 +56,71 @@ The ledger is also the source of truth for the eval's cost and latency numbers, 
 
 ## ADR-003 Embedding model and dimension
 
-Status: Proposed - waiting for the live call in spike 4.
+Status: Accepted (local embedder, measured 2026-12-16), superseding the OpenRouter decision
+(owner 2026-12-15).
 
-Decision so far: embeddings go through OpenRouter (`POST https://openrouter.ai/api/v1/embeddings`), with one pinned model used in both mock and live mode.
-The candidate model is `openai/text-embedding-3-small`.
-The vector dimension is not recorded yet: it will be taken from the live response, not from documentation or memory, and then fixes the pgvector column type.
+Decision: embeddings are produced by one pinned local model in the `api` process, both in
+mock and live mode: `BAAI/bge-small-en-v1.5` via `fastembed` 0.10, whose weights are the ONNX
+export `Qdrant/bge-small-en-v1.5-onnx-Q` on Hugging Face.
 
-To close: put `OPENROUTER_API_KEY` in `.env`, run `uv run pytest -v -s -k openrouter` in `spikes/`, and record the printed model and dimension here.
+| Field | Value |
+|---|---|
+| Model id | `BAAI/bge-small-en-v1.5` |
+| Revision (HF snapshot) | `aa8f8b060edb00e03bfdd08813a2949946c8ba55` |
+| Dimension | 384 (read from the loaded model) |
+| Weights on disk | 65 MB in `/opt/models` |
+| Image size delta | about 240 MB of a 910 MB image: weights 65 MB, onnxruntime 78 MB, numpy 66 MB, tokenizers, huggingface_hub and Pillow 27 MB (measured inside the built image, not against a pre-P3 build) |
+| Load time | 9.3 s cold (download included), 3.4 s warm from the cache (dev laptop) |
+| `retrieval_min_cosine` | 0.66 |
 
-Fallback if OpenRouter cannot serve the model: call the embedding provider directly behind the same small client interface; the cache key already includes the model id.
+Pin and identity: `Settings.library_embedding_model` and `library_embedding_revision` are the
+pin; `backend/Dockerfile` ENV carries the same pair (a unit test keeps them equal). The build
+fetches the weights into `/opt/models` and fails unless the snapshot is the pinned revision;
+`LocalEmbedder` reads the revision from the cache (`refs/main`) and refuses any other value,
+with no "unknown" fallback. The runtime sets `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1`
+and loads with `local_files_only=True`, so the running container needs no network (CC5,
+checked by `scripts/compose-offline-check.sh` on an internal-only network). The migration sizes
+`library_chunks.embedding vector(dim)` from the loaded model. Vector cache identity is
+`sha256(model_id + '@' + revision + '\n' + canonical_text(text))`, stored per chunk as
+content hash + model id + revision, so a model or revision change recomputes every vector.
 
-## ADR-004 CrewAI runs in-process behind a thread bridge
+Threshold measurement (best cosine per brief over all library chunks, query chunks via
+`query_embed`):
 
-Status: Accepted, with the openai pin below.
+| Brief | Best cosine |
+|---|---|
+| samples 01-05 | 0.736 to 0.768 |
+| probes 01-05 (in domain) | 0.740 to 0.797 |
+| probe-08 (relevant paraphrase, no shared lexeme) | 0.690 |
+| probe-06 (food truck business plan, adjacent off-domain) | 0.633 |
+| probe-07 (recipe) | 0.441 |
+| weather forecast sentence | 0.440 |
+
+0.66 sits midway between the paraphrase (0.69) and the closest off-domain brief (0.63). The
+margin is about 0.03 on both sides: a model swap must re-run this measurement, and P9 eval
+should include short keyword-only briefs, which may fall under the threshold.
+
+Known limit of the pin: the build downloads the model repo's current snapshot and then
+verifies it, so an upstream re-publish fails the image build and the CI model tests loudly
+instead of reproducing the old weights. Moving to a revision-pinned download (and serving
+the weights from our own artifact) is a P11 decision.
+
+Why local: the demo must run free with no keys (`docker compose up`). OpenRouter needed a
+key even in mock mode and a rate-limited external round trip for every embedding call. A
+small local model solves both problems and makes the compose stack reproducible on an
+internal-only network.
+
+Fallback: if the chosen model proves too small for a case P10 finds, swap to
+`BAAI/bge-base-en-v1.5` (pin, dimension and threshold change, so a new migration revision and
+a fresh seed are required). An API embedder can be revived behind the same `Embedder`
+protocol if a live path is reinstated.
+
+## ADR-004 CrewAI runs in-process behind a thread bridge (Deferred post-ship)
+
+Status: **Deferred (post-ship)** by owner decision 2026-12-15. The record below stays as
+the design for the post-ship increment; the first public release does not install crewai,
+so the `openai<3` pin and the thread-bridge implementation are not part of the shipped
+backend. Reach for this section when the crew drafter is revived.
 
 Decision: CrewAI runs inside the `api` process.
 A crew runs in a worker thread (`asyncio.to_thread`).
@@ -132,8 +187,21 @@ OpenAI model choice (owner rule: the cheapest small model that supports Structur
 - The model page says Chat Completions supports function calling with this model only when `reasoning_effort` is `none`; it does not say whether that applies to `response_format: json_schema`, so the live spike checks it.
 - To re-check once a key exists: list `GET /v1/models` and confirm `gpt-6-luna` is present.
 
-To close: put `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` in `.env`, run `uv run pytest -v -s -m live` in `spikes/`, and record here whether both providers accept the DTO with `claude-sonnet-5-5` and `gpt-6-luna`, and whether OpenAI's server accepts the domain schema's bounds.
-The spike sends the stub DTO; before closing, point the live tests at `proposal_agent.domain.llm_dto.ProposalDto` (or copy its fields) so the confirmed schema is the one the backend sends.
+To close: the live-call confirmation moves to P10 (owner decision 2026-12-15, replacing the
+P8 live step). Put `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` in `.env`, run
+`uv run pytest -v -s -m live` in `spikes/`, and record here whether both providers accept
+the DTO with `claude-sonnet-5-5` and `gpt-6-luna`, and whether OpenAI's server accepts the
+domain schema's bounds. The spike sends the stub DTO; before closing, point the live tests
+at `proposal_agent.domain.llm_dto.ProposalDto` (or copy its fields) so the confirmed schema
+is the one the backend sends.
+
+## P3 note: data and retrieval decisions
+
+- Postgres auth is `scram-sha-256` from P3 (CC4). A pre-P3 volume needs `docker compose down -v` once.
+- Alembic migrations are append-only from P3 (plan rule).
+- The frozen library prose lives under `data/library/prose/L###.md` and is required input to `gen_library`; a missing prose file fails generation loudly.
+- Retrieval modes (CC7): `vector`, `lexical_fallback`, `catalog_baseline`. Candidate acceptance (min cosine for vectors, at least one matching lexeme for FTS) happens before reciprocal rank fusion. Long briefs are chunked within the model's token limit (`QUERY_CHUNK_CHAR_LIMIT`); the test-only `RETRIEVAL_FORCE_MODE` setting requires `TESTING_ENABLED=1`.
+- The api startup sequence: advisory lock on a long-lived connection, `alembic upgrade head`, embedder load, seed, then readiness. `LangGraph` checkpointer `setup()` is wired in P4.
 
 ## P2 note: hour bands and the library
 

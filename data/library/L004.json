@@ -15,7 +15,7 @@
     "S7": "project_management"
   },
   "proposal": {
-    "summary": "[prose pending: written in P3]",
+    "summary": "Fern Lantern Demo Store is a home goods retailer migrating its catalog from BigCommerce to Magento, with roughly 7,900 SKUs in play. The scope covers a fresh platform setup, a product and order history migration, a new storefront theme for desktop and mobile, a two-way sync with the existing ERP for orders, stock and prices, a customer and order event feed into the current CRM, a round of functional, regression and user acceptance testing and coordinated planning and weekly status reporting. The move keeps the existing order numbering and tax rules in place, so finance reporting is unaffected.",
     "scope_items": [
       {
         "id": "S1",
@@ -152,7 +152,10 @@
       }
     ],
     "assumptions": [
-      "[prose pending: written in P3]"
+      "The BigCommerce to Magento platform move is a one-off migration with a single cutover window, not a dual-run.",
+      "staging and production store accounts can be created with the client's billing in place.",
+      "the current catalog export is complete and the field mapping has already been reviewed with the client.",
+      "brand guidelines, approved logo files and a sample set of hero images are supplied before the design kickoff."
     ],
     "risks": [],
     "exclusions": [
@@ -163,5 +166,5 @@
       "total_usd": "88460.00"
     }
   },
-  "prose_status": "placeholder"
+  "prose_status": "frozen"
 }

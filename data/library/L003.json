@@ -15,7 +15,7 @@
     "S7": "project_management"
   },
   "proposal": {
-    "summary": "[prose pending: written in P3]",
+    "summary": "Fern Canyon Demo Store is a garden supplies retailer migrating its catalog from Shopify to Shopify Plus, with roughly 14,600 SKUs in play. The scope covers a fresh platform setup, a product and order history migration, a new storefront theme for desktop and mobile, a customer and order event feed into the current CRM, an SEO migration that preserves canonical URLs and redirects, a round of functional, regression and user acceptance testing and coordinated planning and weekly status reporting. Garden supplies are heavy on seasonal sales, so the SEO migration keeps the landing pages for pre-order campaigns.",
     "scope_items": [
       {
         "id": "S1",
@@ -152,7 +152,10 @@
       }
     ],
     "assumptions": [
-      "[prose pending: written in P3]"
+      "The Shopify to Shopify Plus platform move is a one-off migration with a single cutover window, not a dual-run.",
+      "staging and production store accounts can be created with the client's billing in place.",
+      "the current catalog export is complete and the field mapping has already been reviewed with the client.",
+      "brand guidelines, approved logo files and a sample set of hero images are supplied before the design kickoff."
     ],
     "risks": [],
     "exclusions": [
@@ -163,5 +166,5 @@
       "total_usd": "70915.00"
     }
   },
-  "prose_status": "placeholder"
+  "prose_status": "frozen"
 }

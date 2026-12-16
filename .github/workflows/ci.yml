@@ -70,17 +70,49 @@ jobs:
   backend:
     name: backend lint, types, tests
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: backend
+    env:
+      # tests/integration creates one scratch database per test on this host; the postgres
+      # password comes from demo-credentials.conf (the only tracked file with demo passwords). REQUIRE_*
+      # turn a missing database or model into a failure instead of a skip.
+      INTEGRATION_DB_HOST: 127.0.0.1
+      INTEGRATION_DB_PORT: "5432"
+      REQUIRE_INTEGRATION: "1"
+      MODEL_CACHE_DIR: /tmp/fastembed-models
+      REQUIRE_MODEL: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - name: start pgvector (scram-sha-256, password from demo-credentials.conf)
+        working-directory: .
+        run: |
+          docker run -d --name pgvector -p 127.0.0.1:5432:5432 --env-file demo-credentials.conf \
+            -e POSTGRES_HOST_AUTH_METHOD=scram-sha-256 \
+            -e POSTGRES_INITDB_ARGS="--auth=scram-sha-256 --auth-host=scram-sha-256" \
+            pgvector/pgvector:pg17
+          grep -v '^#' demo-credentials.conf | grep '=' >> "$GITHUB_ENV"
       - run: uv sync --locked
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run mypy
+      # The pinned embedding model for the `model` integration tests; LocalEmbedder refuses
+      # any snapshot other than the pinned revision, so upstream drift fails those tests.
+      - name: fetch the embedding model
+        run: >-
+          uv run python -c "from proposal_agent.config import DEFAULT_LIBRARY_EMBEDDING_MODEL as M;
+          from fastembed import TextEmbedding as T; import os;
+          T(model_name=M, cache_dir=os.environ['MODEL_CACHE_DIR'])"
+      - name: wait for pgvector
+        run: |
+          for i in $(seq 1 60); do
+            docker exec pgvector pg_isready -h 127.0.0.1 -U postgres && exit 0
+            sleep 1
+          done
+          docker logs pgvector
+          exit 1
       - run: uv run pytest -q
 
   mock-integrations:

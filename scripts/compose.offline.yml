@@ -1,0 +1,10 @@
+# Override for scripts/compose-offline-check.sh: the project's default network becomes
+# internal, so `api` and `db` have no outbound route (P3 success criterion, CC5).
+networks:
+  default:
+    internal: true
+
+services:
+  api:
+    # Own tag, so the check never replaces the image the default stack runs.
+    image: proposal-agent/api:offline-check

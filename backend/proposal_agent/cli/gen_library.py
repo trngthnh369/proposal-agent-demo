@@ -2,12 +2,15 @@
 
 Clients are obviously fictional ("<word> <word> Demo Store"). Hours per line are drawn around
 the catalog baselines on an integer grid and computed in Decimal, so the same seed writes
-byte-identical files on every OS. Summary and assumption prose are placeholders until P3.
+byte-identical files on every OS. Summary and assumption prose are handwritten per proposal
+under `data/library/prose/<id>.md` and merged into the JSON at generation time.
 
     uv run python -m proposal_agent.cli.gen_library            # write
     uv run python -m proposal_agent.cli.gen_library --check    # exit 1 if files are stale
 
 Run it from a source checkout (the default output is <repo>/data/library) or pass --out.
+A missing prose file for any library id fails loudly: the P3 note in `docs/decisions.md` is
+that the library prose is frozen input, so a missing file is never silently papered over.
 """
 
 from __future__ import annotations
@@ -17,6 +20,7 @@ import json
 import random
 import re
 import sys
+from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
@@ -38,9 +42,10 @@ from proposal_agent.domain.totals import compute_totals
 
 DEFAULT_SEED = 20261117
 DEFAULT_COUNT = 25
-DEFAULT_OUT = Path(__file__).resolve().parents[3] / "data" / "library"
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+DEFAULT_OUT = _REPO_ROOT / "data" / "library"
+DEFAULT_PROSE_DIR = _REPO_ROOT / "data" / "library" / "prose"
 FILE_PATTERN = re.compile(r"^L\d{3}\.json$")
-PROSE_PLACEHOLDER = "[prose pending: written in P3]"
 
 SOURCE_PLATFORMS = (
     Platform.MAGENTO,
@@ -85,6 +90,21 @@ FACTOR_MIN_PCT = 70
 FACTOR_MAX_PCT = 140
 HALF_HOUR = Decimal("0.5")
 
+_PROSE_SECTION_SUMMARY = "## Summary"
+_PROSE_SECTION_ASSUMPTIONS = "## Assumptions"
+
+
+class ProseError(ValueError):
+    """Raised when a prose file is missing or cannot be parsed."""
+
+
+@dataclass(frozen=True)
+class Prose:
+    """Handwritten summary + assumption bullets for one library proposal."""
+
+    summary: str
+    assumptions: tuple[str, ...]
+
 
 def _hours(baseline: Decimal, share: Decimal, factor_pct: int) -> Decimal:
     raw = baseline * share * Decimal(factor_pct) / 100
@@ -99,8 +119,92 @@ def _capabilities(rng: random.Random) -> tuple[Capability, ...]:
     return capabilities_for_proposal(tuple(wanted))
 
 
-def generate_library(seed: int = DEFAULT_SEED, count: int = DEFAULT_COUNT) -> list[LibraryProposal]:
-    """Build `count` library proposals from one seeded random stream."""
+def parse_prose(text: str, *, proposal_id: str) -> Prose:
+    """Parse a prose markdown file into summary + assumption bullets.
+
+    The expected shape is:
+
+        # <id> - <client>
+
+        ## Summary
+
+        <summary paragraph>
+
+        ## Assumptions
+
+        - <bullet>
+        - <bullet>
+
+    CRLF is normalised to LF before parsing, so a Windows-checkout prose file still produces
+    the same output.
+    """
+    normalised = text.replace("\r\n", "\n").replace("\r", "\n")
+    if _PROSE_SECTION_SUMMARY not in normalised:
+        raise ProseError(f"{proposal_id}: prose missing '## Summary' section")
+    if _PROSE_SECTION_ASSUMPTIONS not in normalised:
+        raise ProseError(f"{proposal_id}: prose missing '## Assumptions' section")
+    _, _, after_summary = normalised.partition(_PROSE_SECTION_SUMMARY + "\n")
+    summary_block, _, after_assumptions = after_summary.partition(_PROSE_SECTION_ASSUMPTIONS + "\n")
+    summary = _collapse_paragraph(summary_block)
+    if not summary:
+        raise ProseError(f"{proposal_id}: prose summary is empty")
+    assumptions = _collect_bullets(after_assumptions)
+    if not assumptions:
+        raise ProseError(f"{proposal_id}: prose assumptions block has no bullets")
+    return Prose(summary=summary, assumptions=tuple(assumptions))
+
+
+def _collapse_paragraph(block: str) -> str:
+    """Collapse the first non-empty paragraph into one line of plain text."""
+    lines: list[str] = []
+    for raw in block.splitlines():
+        line = raw.strip()
+        if not line:
+            if lines:
+                break  # end of the paragraph
+            continue
+        if line.startswith("#"):  # defensive: next heading
+            break
+        lines.append(line)
+    return " ".join(lines).strip()
+
+
+def _collect_bullets(block: str) -> list[str]:
+    """Collect '- <bullet>' lines until the next heading or end of file."""
+    bullets: list[str] = []
+    for raw in block.splitlines():
+        line = raw.rstrip()
+        if not line.strip():
+            if bullets:
+                # Stop after first blank line following a bullet, so later markdown is ignored.
+                break
+            continue
+        if line.startswith("#"):
+            break
+        if line.startswith("- "):
+            bullets.append(line[2:].strip())
+        elif line.startswith("-"):
+            bullets.append(line[1:].strip())
+    return bullets
+
+
+def load_prose(prose_dir: Path, proposal_id: str) -> Prose:
+    """Read and parse one prose file."""
+    path = prose_dir / f"{proposal_id}.md"
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError as exc:
+        raise ProseError(f"missing prose file: {path}") from exc
+    return parse_prose(text, proposal_id=proposal_id)
+
+
+def generate_library(
+    seed: int = DEFAULT_SEED,
+    count: int = DEFAULT_COUNT,
+    *,
+    prose_dir: Path = DEFAULT_PROSE_DIR,
+) -> list[LibraryProposal]:
+    """Build `count` library proposals from one seeded random stream and handwritten prose."""
     rng = random.Random(seed)  # noqa: S311 - reproducible synthetic data, not security
     names = [f"{first} {second}" for first in NAME_FIRST for second in NAME_SECOND]
     if count > len(names):
@@ -108,6 +212,7 @@ def generate_library(seed: int = DEFAULT_SEED, count: int = DEFAULT_COUNT) -> li
     chosen_names = rng.sample(names, count)
     library = []
     for index in range(count):
+        proposal_id = f"L{index + 1:03d}"
         source = rng.choice(SOURCE_PLATFORMS)
         target = rng.choice([p for p in OFFERED_TARGET_PLATFORMS if p is not source])
         sku_count = rng.randrange(5, 201) * 100
@@ -134,18 +239,19 @@ def generate_library(seed: int = DEFAULT_SEED, count: int = DEFAULT_COUNT) -> li
                         rate=RATES_USD[service.category],
                     )
                 )
+        prose = load_prose(prose_dir, proposal_id)
         proposal = Proposal(
-            summary=PROSE_PLACEHOLDER,
+            summary=prose.summary,
             scope_items=tuple(scope_items),
             line_items=tuple(line_items),
-            assumptions=(PROSE_PLACEHOLDER,),
+            assumptions=prose.assumptions,
             risks=(),
             exclusions=("Third-party licence and hosting fees.",),
             stated_totals=compute_totals(line_items),
         )
         library.append(
             LibraryProposal(
-                id=f"L{index + 1:03d}",
+                id=proposal_id,
                 client_name=f"{chosen_names[index]} Demo Store",
                 industry=industry,
                 source_platform=source,
@@ -153,7 +259,7 @@ def generate_library(seed: int = DEFAULT_SEED, count: int = DEFAULT_COUNT) -> li
                 sku_count=sku_count,
                 capability_by_scope_item=capability_by_scope,
                 proposal=proposal,
-                prose_status="placeholder",
+                prose_status="frozen",
             )
         )
     return library
@@ -165,13 +271,27 @@ def render(entry: LibraryProposal) -> bytes:
     return (text + "\n").encode("utf-8")
 
 
-def rendered_files(seed: int, count: int) -> dict[str, bytes]:
-    return {f"{entry.id}.json": render(entry) for entry in generate_library(seed, count)}
+def rendered_files(
+    seed: int,
+    count: int,
+    *,
+    prose_dir: Path = DEFAULT_PROSE_DIR,
+) -> dict[str, bytes]:
+    return {
+        f"{entry.id}.json": render(entry)
+        for entry in generate_library(seed, count, prose_dir=prose_dir)
+    }
 
 
-def write_library(out_dir: Path, seed: int = DEFAULT_SEED, count: int = DEFAULT_COUNT) -> None:
+def write_library(
+    out_dir: Path,
+    seed: int = DEFAULT_SEED,
+    count: int = DEFAULT_COUNT,
+    *,
+    prose_dir: Path = DEFAULT_PROSE_DIR,
+) -> None:
     """Write the library and remove stale generated files (only names matching L###.json)."""
-    files = rendered_files(seed, count)
+    files = rendered_files(seed, count, prose_dir=prose_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     for path in out_dir.iterdir():
         if FILE_PATTERN.match(path.name) and path.name not in files:
@@ -180,9 +300,15 @@ def write_library(out_dir: Path, seed: int = DEFAULT_SEED, count: int = DEFAULT_
         (out_dir / name).write_bytes(content)
 
 
-def stale_files(out_dir: Path, seed: int = DEFAULT_SEED, count: int = DEFAULT_COUNT) -> list[str]:
+def stale_files(
+    out_dir: Path,
+    seed: int = DEFAULT_SEED,
+    count: int = DEFAULT_COUNT,
+    *,
+    prose_dir: Path = DEFAULT_PROSE_DIR,
+) -> list[str]:
     """Names whose content differs from a fresh generation, plus missing and extra files."""
-    files = rendered_files(seed, count)
+    files = rendered_files(seed, count, prose_dir=prose_dir)
     existing = (
         {p.name for p in out_dir.iterdir() if FILE_PATTERN.match(p.name)}
         if out_dir.is_dir()
@@ -201,17 +327,27 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
     parser.add_argument("--count", type=int, default=DEFAULT_COUNT)
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
+    parser.add_argument(
+        "--prose-dir",
+        type=Path,
+        default=DEFAULT_PROSE_DIR,
+        help="directory holding L###.md handwritten prose files",
+    )
     parser.add_argument("--check", action="store_true", help="exit 1 if the files are stale")
     args = parser.parse_args(argv)
     if not args.out.parent.is_dir():
         # The default path assumes a source checkout; an installed package has no data/ dir.
         parser.error(f"{args.out.parent} does not exist: run from a source checkout or pass --out")
-    if args.check:
-        stale = stale_files(args.out, args.seed, args.count)
-        for name in stale:
-            print(f"stale: {name}", file=sys.stderr)
-        return 1 if stale else 0
-    write_library(args.out, args.seed, args.count)
+    try:
+        if args.check:
+            stale = stale_files(args.out, args.seed, args.count, prose_dir=args.prose_dir)
+            for name in stale:
+                print(f"stale: {name}", file=sys.stderr)
+            return 1 if stale else 0
+        write_library(args.out, args.seed, args.count, prose_dir=args.prose_dir)
+    except ProseError as exc:
+        print(f"gen_library: {exc}", file=sys.stderr)
+        return 2
     print(f"wrote {args.count} proposals to {args.out} (seed {args.seed})")
     return 0
 

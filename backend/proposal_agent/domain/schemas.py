@@ -276,7 +276,7 @@ class LibraryProposal(DomainModel):
     sku_count: int = Field(strict=True, ge=0, le=MAX_SKU_COUNT)
     capability_by_scope_item: dict[ItemId, Capability]
     proposal: Proposal
-    prose_status: Literal["placeholder", "final"]
+    prose_status: Literal["placeholder", "frozen"]
 
     @model_validator(mode="after")
     def _capabilities_cover_scope(self) -> Self:

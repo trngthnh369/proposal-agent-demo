@@ -2,8 +2,10 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Spec: `BRIEF.md`. Plan: `plans/261117-k7q2-proposal-agent-demo/plan.md` (phases P0-P9, contracts CC1-CC7). Decisions: `docs/decisions.md`.
+Spec: `BRIEF.md`. Plan: `plans/261117-k7q2-proposal-agent-demo/plan.md` (phases P0-P11, contracts CC1-CC7). Decisions: `docs/decisions.md`.
 Work goes phase by phase; the owner reviews each phase before the next starts.
+
+Phase list (as of P3): P0 harness, P1 CI + private remote, P2 domain core, P3 data + retrieval, P4 graph, P5 review + delivery, P6 API runtime, P7 frontend, P8 hardening, P9 eval (crew drafter deferred post-ship), P10 live-mode confirmation, P11 ship.
 
 <!-- docs-layer begin (managed by /docs-init - edit outside markers only) -->
 ## Docs (cohesion layer)
@@ -15,6 +17,7 @@ Docs stale relative to code: say so clearly, suggest /docs-update.
 
 - 100% synthetic data: no real company, client or person names, no employer code or data.
 - Keys only in the gitignored `.env`; commit `.env.example` only.
+- Demo-only database passwords live in the tracked `demo-credentials.conf` and nowhere else: compose reads it via `env_file`, tests and CI load it into the environment, code builds connection URLs from parts. Docs show `<password>` placeholders, never a value.
 - English only. Plain hyphen, never an em dash. No emoji. No hype words (list in `.claude/hooks/style-scan.cjs`).
 - A backslash-u escape typed into a tool parameter is decoded into the literal character; when source must mention an em dash or emoji, build it at runtime (`chr(0x2014)`) or fix the file afterwards.
 - Mock mode stays free and keyless: `docker compose up` plus one click must work on a clean clone with no `.env`.
@@ -26,6 +29,8 @@ sh scripts/setup-hooks.sh                 # once per clone: gitleaks pre-commit 
 docker compose up --wait                  # full stack, mock mode, http://127.0.0.1:8080
 sh scripts/compose-smoke.sh --down        # stack + health + proxy allow/deny checks (~3 min cold)
 cd backend && uv run pytest -q tests/unit/test_config.py   # one file; also ruff check, ruff format --check, mypy
+cd backend && INTEGRATION_DB_HOST=127.0.0.1 INTEGRATION_DB_PORT=<port> MODEL_CACHE_DIR=<fastembed cache> uv run pytest -q tests/integration   # pgvector started with --env-file demo-credentials.conf + real model (docs/phase-handoff.md P3)
+sh scripts/compose-offline-check.sh       # built api image on an internal-only network: seeds, serves vector retrieval
 cd frontend && npm run lint && npm run typecheck && npm test
 node --test scripts/tests/checks.test.cjs # style and denylist checks on seeded input
 node scripts/style-check.cjs && node scripts/denylist-check.cjs   # what CI runs over tracked files
@@ -43,9 +48,13 @@ Easy to break:
 - Totals are recomputed server-side in `Decimal`, half-up to 2 places; the reviewer edit model has no totals (CC3).
 - The `review` node holds only `interrupt()`: LangGraph re-runs the interrupted node from its top on resume (ADR-001).
 - The model fills a plain-typed DTO; the domain model converts and validates it (ADR-005).
-- CrewAI runs in a worker thread and reaches the async provider through `asyncio.run_coroutine_threadsafe`; agents need `max_retry_limit=0` (CrewAI otherwise re-runs a task after any error); this pins `openai<3` (ADR-004).
+- Embeddings are produced by a local fastembed model baked into the api image at build time; runtime is offline (CC5, ADR-003). Vector cache key is `sha256(model_id@revision\ncanonical_text)`.
+- Retrieval modes (CC7): `vector`, `lexical_fallback`, `catalog_baseline`. Candidate acceptance happens BEFORE reciprocal rank fusion (min cosine 0.66, measured in ADR-003). FTS decides the mode only when the embedder failed; with a healthy embedder no vector candidate means `catalog_baseline`.
+- The embedding model is pinned by id + Hugging Face snapshot revision in `Settings` and `backend/Dockerfile` ENV (kept equal by a unit test); changing it means re-measuring the threshold and a new migration revision.
 - The Anthropic SDK uses `httpx2`, not `httpx`, for custom clients and mock transports.
 - Async psycopg needs a `SelectorEventLoop` on a Windows host (decisions.md, Windows note).
+- CC4 Postgres auth: `scram-sha-256` since P3; a pre-P3 volume needs `docker compose down -v` once (owner volume holds only synthetic data).
+- CrewAI drafter is deferred to a post-ship increment (owner decision 2026-12-15, replacing D1/D2 for the first public release). The `Drafter` seam stays so it can be added later; the `openai<3` pin and ADR-004 CrewAI parts are marked Deferred.
 
 ## Harness
 

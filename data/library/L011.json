@@ -13,7 +13,7 @@
     "S5": "project_management"
   },
   "proposal": {
-    "summary": "[prose pending: written in P3]",
+    "summary": "Birch Willow Demo Store is a kitchenware retailer migrating its catalog from BigCommerce to Shopify Plus, with roughly 17,500 SKUs in play. The scope covers a fresh platform setup, a product and order history migration, an SEO migration that preserves canonical URLs and redirects, a round of functional, regression and user acceptance testing and coordinated planning and weekly status reporting. Kitchenware with a wide long tail, so category navigation is rebuilt around a clearer taxonomy during the migration.",
     "scope_items": [
       {
         "id": "S1",
@@ -116,7 +116,10 @@
       }
     ],
     "assumptions": [
-      "[prose pending: written in P3]"
+      "The BigCommerce to Shopify Plus platform move is a one-off migration with a single cutover window, not a dual-run.",
+      "staging and production store accounts can be created with the client's billing in place.",
+      "the current catalog export is complete and the field mapping has already been reviewed with the client.",
+      "the existing redirect map and canonical URL list are supplied before the cutover window."
     ],
     "risks": [],
     "exclusions": [
@@ -127,5 +130,5 @@
       "total_usd": "41170.00"
     }
   },
-  "prose_status": "placeholder"
+  "prose_status": "frozen"
 }

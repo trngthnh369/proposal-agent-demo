@@ -14,7 +14,7 @@
     "S6": "project_management"
   },
   "proposal": {
-    "summary": "[prose pending: written in P3]",
+    "summary": "Iris Prism Demo Store is a toys retailer migrating its catalog from BigCommerce to Shopify Plus, with roughly 5,900 SKUs in play. The scope covers a fresh platform setup, a product and order history migration, a two-way sync with the existing ERP for orders, stock and prices, a customer and order event feed into the current CRM, a round of functional, regression and user acceptance testing and coordinated planning and weekly status reporting. Toys are sold as bundled sets, so the data migration maps kit components to the new catalog's option sets.",
     "scope_items": [
       {
         "id": "S1",
@@ -130,7 +130,10 @@
       }
     ],
     "assumptions": [
-      "[prose pending: written in P3]"
+      "The BigCommerce to Shopify Plus platform move is a one-off migration with a single cutover window, not a dual-run.",
+      "staging and production store accounts can be created with the client's billing in place.",
+      "the current catalog export is complete and the field mapping has already been reviewed with the client.",
+      "the ERP credentials, test endpoint and sample payloads are available before build starts."
     ],
     "risks": [],
     "exclusions": [
@@ -141,5 +144,5 @@
       "total_usd": "57242.50"
     }
   },
-  "prose_status": "placeholder"
+  "prose_status": "frozen"
 }
