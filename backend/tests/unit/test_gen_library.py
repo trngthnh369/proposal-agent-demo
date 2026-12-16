@@ -60,7 +60,11 @@ def test_library_is_synthetic_and_internally_consistent(library: list[LibraryPro
     assert len({entry.client_name for entry in library}) == len(library)
     for entry in library:
         assert entry.source_platform != entry.target_platform
-        ctx = GateContext(intake=IntakeResult(), hours_ranges={}, is_draft=True)
+        # The intake a brief for this proposal would yield: its own capabilities (the CC3
+        # rule blocks a draft whose intake found no offered service).
+        capabilities = tuple(dict.fromkeys(entry.capability_by_scope_item.values()))
+        intake = IntakeResult(requested_capabilities=capabilities)
+        ctx = GateContext(intake=intake, hours_ranges={}, is_draft=True)
         assert blocking_failures(run_gates(entry.proposal, ctx)) == ()
 
 

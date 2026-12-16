@@ -9,11 +9,11 @@ Order, under one Postgres advisory lock held on a long-lived connection:
    checks its revision; it goes first because the migration sizes the vector column from it.
 3. `alembic upgrade head` in a worker thread, with the URL, the model dimension and the
    `mock_svc` password handed over as Alembic attributes (no environment mutation).
-4. `cli.seed.seed(...)` upserts the library in one transaction.
-5. Only then does readiness turn green. Any failure before that exits the process with
+4. The LangGraph checkpointer (`AsyncPostgresSaver`, own pool) runs `setup()`, which creates
+   or migrates its checkpoint tables; the application pool opens next to it (P4).
+5. `cli.seed.seed(...)` upserts the library in one transaction.
+6. Only then does readiness turn green. Any failure before that exits the process with
    readiness red, so a fresh volume never serves unseeded data.
-
-The LangGraph checkpointer `setup()` joins this sequence in P4, when langgraph is added.
 
 The lock is held for the process lifetime: the api is the single executor (CC1). The
 connection is stored on `app.state`; closing it at shutdown releases the lock.
@@ -24,7 +24,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 
 import psycopg
@@ -36,6 +36,7 @@ from proposal_agent.cli.pg_seed_backend import PostgresSeedBackend
 from proposal_agent.cli.seed import seed
 from proposal_agent.config import Settings, get_settings
 from proposal_agent.embeddings import Embedder, LocalEmbedder
+from proposal_agent.graph.checkpointer import open_checkpointer, open_db_pool
 
 logger = logging.getLogger(__name__)
 
@@ -57,9 +58,9 @@ class InsecureDatabaseAuth(RuntimeError):
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """FastAPI lifespan: boot the data plane, then yield; release the lock on shutdown."""
     settings = get_settings()
-    conn = await psycopg.AsyncConnection.connect(
-        settings.database_url.get_secret_value(), autocommit=True
-    )
+    conninfo = settings.database_url.get_secret_value()
+    conn = await psycopg.AsyncConnection.connect(conninfo, autocommit=True)
+    stack = AsyncExitStack()
     try:
         await _acquire_startup_lock(conn)
         await _refuse_trust_auth(conn)
@@ -71,20 +72,27 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             embedder.dimension,
         )
         await asyncio.to_thread(run_migrations, settings, embedder.dimension)
+        checkpointer = await stack.enter_async_context(open_checkpointer(conninfo))
+        await checkpointer.setup()
+        db_pool = await stack.enter_async_context(open_db_pool(conninfo))
         async with conn.transaction():
             summary = await seed(backend=PostgresSeedBackend(conn), embedder=embedder)
         logger.info("seed complete: %s", summary)
     except BaseException:
+        await stack.aclose()
         await conn.close()
         raise
 
     app.state.embedder = embedder
     app.state.db_conn = conn
+    app.state.checkpointer = checkpointer
+    app.state.db_pool = db_pool
     app.state.ready = True
     try:
         yield
     finally:
         app.state.ready = False
+        await stack.aclose()
         await conn.close()
 
 

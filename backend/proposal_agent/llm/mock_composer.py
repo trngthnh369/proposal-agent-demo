@@ -10,7 +10,8 @@ It returns model output TEXT (JSON in the LLM-facing DTO shape), so mock runs go
 - Every hour value is clamped into its category's p10-p90 band, so a clean run raises no
   advisory hours flag. Fault `hours_out_of_range` instead pushes the first banded line above
   p90, and raises when line items exist but no drafted category has a band.
-- Fault `invalid_json_first` returns schema-invalid output on attempt 1 only.
+- Fault `invalid_json_first` returns schema-invalid output on attempt 1 only; the mock provider
+  uses `invalid_output` and `empty_output` for the `invalid_json_always` and `empty_draft` faults.
 """
 
 from __future__ import annotations
@@ -66,7 +67,7 @@ def compose(
 ) -> str:
     """Return the model output text for one drafting attempt (attempts count from 1)."""
     if fault is Fault.INVALID_JSON_FIRST and attempt == 1:
-        return _invalid_output()
+        return invalid_output()
     proposal = build_proposal(
         intake, retrieved, hours_ranges, hours_out_of_range=fault is Fault.HOURS_OUT_OF_RANGE
     )
@@ -195,7 +196,18 @@ def _assumptions(intake: IntakeResult, has_scope: bool) -> tuple[str, ...]:
     return tuple(notes)
 
 
-def _invalid_output() -> str:
+def empty_output() -> str:
+    """A schema-valid draft with no scope and no line items (fault `empty_draft`)."""
+    empty = Proposal(
+        summary="Draft proposal.",
+        scope_items=(),
+        line_items=(),
+        stated_totals=compute_totals(()),
+    )
+    return to_dto(empty).model_dump_json()
+
+
+def invalid_output() -> str:
     """Valid JSON that breaks the DTO: no line items, totals as text."""
     payload: dict[str, object] = {
         "summary": "Draft proposal.",

@@ -6,11 +6,19 @@ Rates and hours are invented for the demo. Baselines feed the library generator 
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from types import MappingProxyType
 
-from proposal_agent.domain.schemas import Capability, Category, OutOfScopeService, Platform
+from proposal_agent.domain.money import round_2dp
+from proposal_agent.domain.schemas import (
+    Capability,
+    Category,
+    OutOfScopeService,
+    Platform,
+    RetrievedLineItem,
+)
 
 BASELINE_LABEL = "(catalog baseline)"
 
@@ -197,3 +205,39 @@ def capabilities_for_proposal(requested: tuple[Capability, ...]) -> tuple[Capabi
         return ()
     wanted = set(requested) | set(STANDARD_CAPABILITIES)
     return tuple(capability for capability in Capability if capability in wanted)
+
+
+CATALOG_BASELINE_SOURCE = "catalog_baseline"
+
+
+def baseline_line_items(capabilities: Sequence[Capability]) -> tuple[RetrievedLineItem, ...]:
+    """Catalog default estimates for `capabilities`, labelled as such (CC7 catalog_baseline).
+
+    One line per catalog template, hours = service baseline times the template share, at the
+    category's standard rate. Unknown or repeated capabilities are ignored.
+    """
+    lines: list[RetrievedLineItem] = []
+    for capability in dict.fromkeys(capabilities):
+        service = SERVICES.get(capability)
+        if service is None:
+            continue
+        for template in service.lines:
+            lines.append(
+                RetrievedLineItem(
+                    source_proposal_id=CATALOG_BASELINE_SOURCE,
+                    capability=capability,
+                    category=service.category,
+                    description=f"{template.description} {BASELINE_LABEL}",
+                    hours=round_2dp(service.baseline_hours * template.share),
+                    rate=RATES_USD[service.category],
+                    score=0.0,
+                )
+            )
+    return tuple(lines)
+
+
+class CatalogBaselineEstimates:
+    """The `retrieval.CatalogBaseline` used for catalog_baseline drafts (P3 seam)."""
+
+    def lines_for(self, capabilities: Sequence[Capability]) -> Sequence[RetrievedLineItem]:
+        return baseline_line_items(capabilities)

@@ -195,13 +195,32 @@ domain schema's bounds. The spike sends the stub DTO; before closing, point the 
 at `proposal_agent.domain.llm_dto.ProposalDto` (or copy its fields) so the confirmed schema
 is the one the backend sends.
 
+## P4 note: graph durability and write order
+
+- Durability mode: every graph segment runs with `durability="sync"`; LangGraph persists each
+  step's checkpoint before the next step starts, so the checkpoint is durable when `ainvoke`
+  returns. The installed versions are `langgraph` 1.3.3 and `langgraph-checkpoint-postgres` 3.3.0.
+- Write order (CC1): the driver writes `awaiting_review`, `completed`, `rejected`, `failed` and
+  `delivery_failed` only after the segment returned. The one in-node transition is
+  `begin_delivery` at the top of `create_tasks`: it persists the approved version and enters
+  `delivering`, which reflects the durable checkpoint taken before that node, and is
+  idempotent on re-run.
+- The checkpointer uses its own connection pool (dict rows, autocommit, `prepare_threshold=0`);
+  application code uses a tuple-row pool. Graph state is JSON-only so checkpoints never depend
+  on the serializer's handling of Pydantic or Decimal values.
+- The ledger attempt (`llm_calls.attempt`) is call identity allocated per (run, node); the
+  validate attempt lives in graph state. Mock calls are priced at a known zero; an unknown
+  response model stores a NULL cost.
+- `has_scope_items` gained the CC3 draft-only rule; P2's library consistency test now passes
+  each entry's own capabilities as its intake.
+
 ## P3 note: data and retrieval decisions
 
 - Postgres auth is `scram-sha-256` from P3 (CC4). A pre-P3 volume needs `docker compose down -v` once.
 - Alembic migrations are append-only from P3 (plan rule).
 - The frozen library prose lives under `data/library/prose/L###.md` and is required input to `gen_library`; a missing prose file fails generation loudly.
 - Retrieval modes (CC7): `vector`, `lexical_fallback`, `catalog_baseline`. Candidate acceptance (min cosine for vectors, at least one matching lexeme for FTS) happens before reciprocal rank fusion. Long briefs are chunked within the model's token limit (`QUERY_CHUNK_CHAR_LIMIT`); the test-only `RETRIEVAL_FORCE_MODE` setting requires `TESTING_ENABLED=1`.
-- The api startup sequence: advisory lock on a long-lived connection, `alembic upgrade head`, embedder load, seed, then readiness. `LangGraph` checkpointer `setup()` is wired in P4.
+- The api startup sequence: advisory lock on a long-lived connection, `alembic upgrade head`, embedder load, seed, then readiness. The LangGraph checkpointer `setup()` runs between the migration and the seed since P4.
 
 ## P2 note: hour bands and the library
 

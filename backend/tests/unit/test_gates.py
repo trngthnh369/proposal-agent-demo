@@ -103,6 +103,20 @@ def test_has_scope_items_explains_an_out_of_scope_only_brief() -> None:
     )
 
 
+def test_has_scope_items_blocks_invented_scope_on_an_out_of_scope_only_draft() -> None:
+    intake = IntakeResult(out_of_scope_requests=(OutOfScopeService.NATIVE_MOBILE_APP,))
+    result = _result(_proposal(), _ctx(intake), GateName.HAS_SCOPE_ITEMS)
+    assert not result.passed
+    assert "may have invented them" in result.details[0]
+    assert result.details[-1].endswith("native mobile apps.")
+
+
+def test_has_scope_items_lets_a_reviewer_edit_add_scope_past_intake() -> None:
+    intake = IntakeResult(out_of_scope_requests=(OutOfScopeService.NATIVE_MOBILE_APP,))
+    result = _result(_proposal(), _ctx(intake, is_draft=False), GateName.HAS_SCOPE_ITEMS)
+    assert result.passed
+
+
 def test_has_scope_items_fails_on_scope_without_line_items() -> None:
     result = _result(_proposal(line_items=[]), _ctx(), GateName.HAS_SCOPE_ITEMS)
     assert result.details == ("The draft has no line items, so nothing is priced.",)

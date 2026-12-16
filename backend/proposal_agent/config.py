@@ -15,6 +15,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
 from proposal_agent.domain.schemas import RetrievalMode
+from proposal_agent.graph.state import BARRIER_NODES
 
 
 class AppMode(StrEnum):
@@ -91,6 +92,8 @@ class Settings(BaseSettings):
     retrieval_candidates_per_mode: int = Field(default=25, ge=1, le=500)
     # Test-only override; rejected by `_check` unless `testing_enabled` is also true (CC7).
     retrieval_force_mode: RetrievalMode | None = None
+    # Test-only graph barrier (P4): pause every run before this node; needs testing_enabled.
+    graph_barrier_node: str | None = None
     testing_enabled: bool = False
 
     @model_validator(mode="after")
@@ -101,6 +104,10 @@ class Settings(BaseSettings):
             raise ValueError("retrieval_candidates_per_mode must be >= retrieval_parent_limit")
         if self.retrieval_force_mode is not None and not self.testing_enabled:
             raise ValueError("RETRIEVAL_FORCE_MODE needs TESTING_ENABLED=1 (CC7)")
+        if self.graph_barrier_node is not None and not self.testing_enabled:
+            raise ValueError("GRAPH_BARRIER_NODE needs TESTING_ENABLED=1 (P4 test hook)")
+        if self.graph_barrier_node is not None and self.graph_barrier_node not in BARRIER_NODES:
+            raise ValueError(f"GRAPH_BARRIER_NODE must be one of {', '.join(BARRIER_NODES)}")
         if self.app_mode is AppMode.LIVE:
             key = {
                 LlmProvider.ANTHROPIC: self.anthropic_api_key,

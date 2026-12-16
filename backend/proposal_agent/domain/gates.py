@@ -50,7 +50,27 @@ def _not_offered(intake: IntakeResult) -> str:
     return ", ".join(NOT_OFFERED[service] for service in intake.out_of_scope_requests)
 
 
+def _no_offered_service(intake: IntakeResult) -> str:
+    if intake.out_of_scope_requests:
+        return (
+            f"The brief asks only for services the agency does not offer: {_not_offered(intake)}."
+        )
+    return "The brief names no service the agency offers."
+
+
 def has_scope_items(proposal: Proposal, ctx: GateContext) -> Outcome:
+    """Blocks an empty draft, and a draft that invents scope the brief never asked for (CC3).
+
+    The second rule applies to drafts only: a reviewer edit that adds scope overrides intake
+    and is judged by the other gates.
+    """
+    no_capability = not ctx.intake.requested_capabilities
+    if ctx.is_draft and no_capability and proposal.scope_items:
+        return False, (
+            "The draft lists scope items, but intake found no service the agency offers in "
+            "the brief; the model may have invented them.",
+            _no_offered_service(ctx.intake),
+        )
     problems: list[str] = []
     if not proposal.scope_items:
         problems.append("The draft has no scope items.")
@@ -58,13 +78,8 @@ def has_scope_items(proposal: Proposal, ctx: GateContext) -> Outcome:
         problems.append("The draft has no line items, so nothing is priced.")
     if not problems:
         return True, ()
-    if ctx.intake.out_of_scope_requests and not ctx.intake.requested_capabilities:
-        problems.append(
-            "The brief asks only for services the agency does not offer: "
-            f"{_not_offered(ctx.intake)}."
-        )
-    elif not ctx.intake.requested_capabilities:
-        problems.append("The brief names no service the agency offers.")
+    if no_capability:
+        problems.append(_no_offered_service(ctx.intake))
     return False, tuple(problems)
 
 

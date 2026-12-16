@@ -3,6 +3,103 @@
 Append-only running log of what each phase left in place, decisions taken and anything the
 next phase has to watch out for. One section per phase; latest first.
 
+## P4 - Graph on mock (2026-12-16)
+
+What landed
+
+- **Dependencies**: `langgraph` 1.3.3 and `langgraph-checkpoint-postgres` 3.3.0 (newer than the
+  P0 record in decisions.md; the spike pins are lower bounds).
+- **Provider protocol** (`llm/provider.py`): `generate_structured(schema, messages, max_tokens,
+  ctx)` and `generate_text(messages, stop, max_tokens, ctx)`; results carry the raw text, the
+  stop reason, `Usage` (input, output, cache read and write tokens, response model) and the
+  ledger row id. `CallContext` holds the ledger identity (run, node), the validate attempt and
+  the fault; `draft_inputs` is the structured prompt the mock reads (live adapters ignore it).
+- **Ledger** (`llm/ledger.py`, `llm/prices.py`): `LedgeredProvider` wraps any provider. One
+  `llm_calls` row per invocation, inserted and committed as `interrupted` before the call, then
+  updated to `ok`, `error`, `timeout` or `cancelled` (the cancelled write is shielded). The
+  ledger attempt is the next number per (run, node), independent of the validate attempt.
+  `mark_unapplied(conn, run_id, node, applied_ids)` reclassifies `ok` rows of that node the
+  checkpoint never applied; the checkpoint lists the draft node's applied row ids in
+  `applied_llm_calls`. The `ok` update is shielded like the `cancelled` one. Cost is priced on the
+  response model; an unknown model stores NULL; `mock-composer` is a known zero.
+- **Mock provider** (`llm/mock_provider.py`): faults `invalid_json_first`,
+  `invalid_json_always`, `hours_out_of_range` (the composer's `ValueError` without bands
+  surfaces and fails the run), `empty_draft`. `Fault` now has these four values.
+- **Prompt assembly** (`llm/prompts.py`, CC6): untrusted values are JSON in tagged blocks with
+  `<`, `>` and `&` escaped, so a brief cannot close its block; validation errors are fed back
+  bounded (20 errors, 300 characters each, no model input echoed).
+- **Transitions** (`runs/transitions.py`): the only writer of `runs.status`, `run_events` and
+  the `proposals` / `gate_results` projections. `create_run`, `mark_running`, `append_event`
+  (progress events only), `publish_draft`, `claim_for_resume` (CC2 conditional update, works
+  inside the caller's transaction), `begin_delivery` (idempotent, payload hash checked),
+  `finish` (completed with `tasks_created`, rejected, failed, delivery_failed),
+  `status_for_outcome`. Event `seq` is allocated under the run row lock.
+- **Driver** (`runs/driver.py`): runs one segment (`start` or `resume` with a decision id) with
+  `durability="sync"`, then projects the outcome from the durable checkpoint (`project`, for
+  P6 recovery too); `continue_from_checkpoint` re-runs from the latest checkpoint with no new
+  input; `start` refuses a thread that already has a checkpoint. Errors once `delivering` map
+  to `delivery_failed`, `CandidateMismatch` to
+  `failed` (`candidate_mismatch`), other errors to `failed` with the exception class name only.
+- **Graph** (`graph/build.py`, `graph/state.py`): JSON-only state; nodes as planned. `validate`
+  allows 3 attempts, records each attempt's validity in `attempt_results` (P9 source) and ends
+  in a terminal checkpoint with `outcome = failed`. `gates` is reused after an edit with
+  `is_draft = False`; there a blocking failure, or an advisory flag without the stored override,
+  fails the run (P5 must have caught it before claiming); an approve without edits is checked
+  against the draft's stored gate results the same way. `review` holds only `interrupt()`;
+  the resume value is `{"decision_id": ...}` and `apply_edits` loads the stored decision row.
+- **CC3 gate rule**: `has_scope_items` blocks a draft listing scope items when intake found no
+  offered service (drafts only).
+- **Catalog baseline** (`domain/catalog.py`): `CatalogBaselineEstimates` implements the P3
+  `CatalogBaseline` seam with labelled catalog lines.
+- **Delivery seam** (`integrations/delivery.py`): `DeliveryClient.create(DeliveryCall)` per
+  record (epic, one issue per scope item, deal), key `proposal_id:version:target:item_id`.
+- **Barrier** (`graph/barrier.py`): `Settings.graph_barrier_node` (needs `TESTING_ENABLED=1`),
+  `NodeBarrier.reached` / `release()`; `build_graph` refuses a barrier outside test config.
+- **Startup**: the checkpointer `setup()` runs between `alembic upgrade` and the seed, on its
+  own pool (dict rows, autocommit, no prepared statements); `app.state.checkpointer` and
+  `app.state.db_pool` (tuple rows) are ready for P6.
+- **Tests**: `tests/integration/test_graph_runs.py` (21 cases on a scratch database with the
+  stub embedder: happy path, retry, failed, out-of-scope with the mock and with a scripted
+  provider that invents scope, edited totals, hash mismatch, reject, delivery failure, composer
+  error, barrier, unapplied rows, refused transition, blocked approve and blocked edit, refusal
+  as an invalid attempt, `empty_draft`, delivery retry with the same keys, `begin_delivery`
+  conflict, ledger attempt after a lost call); unit tests for ledger, prices, prompts,
+  candidate, mock provider, graph guards.
+
+Obligations P4 leaves for later phases
+
+- **P5**: insert the decision row and call `claim_for_resume` in one transaction, binding
+  `candidate_version = current_version + 1` and `candidate_payload_hash` from
+  `domain/candidate.py`; then resume through `RunDriver.resume`. Real Jira/CRM clients implement
+  `DeliveryClient` and raise `DeliveryError` after their retries. Issue and deal payloads are
+  minimal (title, description, hours, totals); P5 maps them onto its endpoints.
+- **P6**: no transition for `running -> queued` (re-enqueue) or `delivery_failed -> delivering`
+  (retry-delivery, with `delivery_attempt`) exists yet; add them in `transitions.py`. Call
+  `mark_unapplied` during recovery with the checkpoint's `applied_llm_calls`. Progress events
+  can repeat when a node re-runs after a crash. Deadlines, cancellation and the active-time
+  clock are not wired; a cancelled segment leaves the status untouched. A call cancelled by a
+  deadline is recorded `cancelled`; classify deadline overruns as `timeout` there if the
+  ledger should show them so. `project` on a thread with no checkpoint fails the run; the CC1
+  table wants a re-enqueue there, so check `has_checkpoint` first.
+- **P9**: per-attempt validity (`attempt_results`) lives in the checkpoint state only; read it
+  with `aget_state` (only failed attempts emit an event).
+- **P9**: `runs.retrieval_mode` is written by `publish_draft` only, so a run that fails before
+  review (for example `invalid_json_always`) keeps NULL there; the mode is in the checkpoint
+  state (`retrieval_mode`) for those cases.
+- **P2 obligation, decided**: `validate` does not retry a `line_items_mapped` failure; such a
+  draft reaches review with that blocking gate failed.
+- **P8/P10 (CC5)**: langgraph (and the langsmith client it pulls in) is now installed. Confirm
+  that mock mode never exports traces even when `LANGSMITH_TRACING=true` and a key are in the
+  process environment (the SDK reads those variables itself [speculation:prior]); gate tracing
+  on `APP_MODE=live` explicitly and cover it with the offline outbound-request test.
+- **P6/P9**: `runs.failure_reason` holds short codes (`validation_failed: ...`,
+  `candidate_mismatch`, `delivery_error`, `internal_error (<Type>)`); details are only logged.
+- **P10**: `intake` uses the keyword rules in live mode too; LLM extraction replaces it there.
+  Live adapters must fill `StructuredResult.raw_text` and map refusals and max-tokens stops to
+  `StopReason` (both count as invalid attempts). Map usage so `input_tokens` excludes cached
+  tokens (OpenAI's `prompt_tokens` includes them), or `cost_usd` double counts. Record applied
+  ledger ids for any new LLM node (for example live intake) before using `mark_unapplied` on it.
+
 ## P3 - Data and retrieval (2026-12-16)
 
 What landed

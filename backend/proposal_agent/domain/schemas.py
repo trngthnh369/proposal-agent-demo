@@ -116,10 +116,16 @@ class RetrievalMode(StrEnum):
 
 
 class Fault(StrEnum):
-    """Demo and eval fault flags honoured by the mock provider."""
+    """Demo and eval fault flags honoured by the mock provider (mock mode only).
+
+    `invalid_json_always` fails every drafting attempt (the `failed` path); `empty_draft`
+    returns a valid draft with no scope or line items for an in-scope brief (P7 repair test).
+    """
 
     INVALID_JSON_FIRST = "invalid_json_first"
+    INVALID_JSON_ALWAYS = "invalid_json_always"
     HOURS_OUT_OF_RANGE = "hours_out_of_range"
+    EMPTY_DRAFT = "empty_draft"
 
 
 ItemId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,32}$")]

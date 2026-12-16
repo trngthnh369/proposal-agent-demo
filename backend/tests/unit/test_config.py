@@ -89,3 +89,11 @@ def test_database_url_is_built_from_parts_with_escaping(monkeypatch: pytest.Monk
         6543,
     )
     assert url.database == "proposal_agent"
+
+
+def test_graph_barrier_needs_test_configuration() -> None:
+    with pytest.raises(ValidationError, match="GRAPH_BARRIER_NODE needs TESTING_ENABLED"):
+        _settings(graph_barrier_node="draft")
+    assert _settings(graph_barrier_node="draft", testing_enabled=True).graph_barrier_node == "draft"
+    with pytest.raises(ValidationError, match="GRAPH_BARRIER_NODE must be one of"):
+        _settings(graph_barrier_node="review", testing_enabled=True)
