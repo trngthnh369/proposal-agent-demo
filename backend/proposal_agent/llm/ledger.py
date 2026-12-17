@@ -18,7 +18,8 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from enum import StrEnum
@@ -28,6 +29,7 @@ from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 from pydantic import BaseModel
 
+from proposal_agent.embeddings import Embedder
 from proposal_agent.llm.prices import cost_usd
 from proposal_agent.llm.provider import (
     CallContext,
@@ -51,6 +53,24 @@ class CallStatus(StrEnum):
 class CallKind(StrEnum):
     STRUCTURED = "structured"
     TEXT = "text"
+    # Local embedding inference (ADR-002: every LLM and embedding call gets a row).
+    EMBEDDING = "embedding"
+
+
+LLM_CALL_KINDS = frozenset({CallKind.STRUCTURED, CallKind.TEXT})
+
+
+@dataclass(frozen=True)
+class LedgerScope:
+    """The run and node a call belongs to, for calls whose API carries no `CallContext`."""
+
+    run_id: str
+    node: str
+
+
+# Set by the graph's node wrapper for the duration of a node; the embedder reads it, since
+# the retriever API has no call context. Unset (seed, startup) means: not ledgered.
+ledger_scope: ContextVar[LedgerScope | None] = ContextVar("ledger_scope", default=None)
 
 
 @dataclass(frozen=True)
@@ -159,20 +179,89 @@ class LedgeredProvider:
         )
 
     async def _record_failure(self, call_id: str, started: float, exc: BaseException) -> None:
-        if isinstance(exc, asyncio.CancelledError):
-            status = CallStatus.CANCELLED
-        elif isinstance(exc, TimeoutError):
-            status = CallStatus.TIMEOUT
-        else:
-            status = CallStatus.ERROR
-        finish = self._store.finish(
-            call_id, CallFinish(status=status, latency_ms=_elapsed_ms(started))
+        await _record_failure(self._store, call_id, started, exc)
+
+
+class LedgeredEmbedder:
+    """An `Embedder` that records one `embedding` row per call made inside a graph node.
+
+    Local inference has a known zero cost; token counts are not reported by the model, so
+    they stay NULL. Calls outside a node (`ledger_scope` unset, for example the seed) pass
+    through unrecorded.
+    """
+
+    def __init__(self, inner: Embedder, store: LedgerStore) -> None:
+        self._inner = inner
+        self._store = store
+
+    @property
+    def model_id(self) -> str:
+        return self._inner.model_id
+
+    @property
+    def revision(self) -> str:
+        return self._inner.revision
+
+    @property
+    def dimension(self) -> int:
+        return self._inner.dimension
+
+    async def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
+        return await self._recorded(self._inner.embed_documents, texts)
+
+    async def embed_queries(self, texts: Sequence[str]) -> list[list[float]]:
+        return await self._recorded(self._inner.embed_queries, texts)
+
+    async def _recorded(
+        self,
+        call: Callable[[Sequence[str]], Awaitable[list[list[float]]]],
+        texts: Sequence[str],
+    ) -> list[list[float]]:
+        scope = ledger_scope.get()
+        if scope is None:
+            return await call(texts)
+        call_id, _attempt = await self._store.start(
+            CallStart(
+                run_id=scope.run_id,
+                node=scope.node,
+                kind=CallKind.EMBEDDING,
+                provider="local",
+                requested_model=self._inner.model_id,
+                simulated=False,
+            )
         )
-        if status is CallStatus.CANCELLED:
-            # The task is being cancelled; shield the write so the row still lands.
-            await asyncio.shield(finish)
-        else:
-            await finish
+        started = time.perf_counter()
+        try:
+            vectors = await call(texts)
+        except BaseException as exc:
+            await _record_failure(self._store, call_id, started, exc)
+            raise
+        await asyncio.shield(
+            self._store.finish(
+                call_id,
+                CallFinish(
+                    status=CallStatus.OK, latency_ms=_elapsed_ms(started), cost_usd=Decimal(0)
+                ),
+            )
+        )
+        return vectors
+
+
+async def _record_failure(
+    store: LedgerStore, call_id: str, started: float, exc: BaseException
+) -> None:
+    if isinstance(exc, asyncio.CancelledError):
+        status = CallStatus.CANCELLED
+    elif isinstance(exc, TimeoutError):
+        status = CallStatus.TIMEOUT
+    else:
+        status = CallStatus.ERROR
+    finish = store.finish(call_id, CallFinish(status=status, latency_ms=_elapsed_ms(started)))
+    if status is CallStatus.CANCELLED:
+        # The task is being cancelled; shield the write so the row still lands.
+        await asyncio.shield(finish)
+    else:
+        await finish
 
 
 def _elapsed_ms(started: float) -> int:

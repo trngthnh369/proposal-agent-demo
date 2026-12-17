@@ -44,5 +44,11 @@ RUN useradd --system --uid 10001 --no-create-home app && \
     chown -R app:app "${MODEL_CACHE_DIR}"
 USER app
 
+# The git SHA shown by GET /api/meta; set it at build time:
+#   APP_GIT_SHA=$(git rev-parse --short HEAD) docker compose build
+# Declared last so a new SHA does not invalidate the dependency and model layers.
+ARG APP_GIT_SHA=dev
+ENV APP_GIT_SHA=${APP_GIT_SHA}
+
 EXPOSE 8000
 CMD ["uvicorn", "proposal_agent.api.app:app", "--host", "0.0.0.0", "--port", "8000"]

@@ -44,7 +44,7 @@ from proposal_agent.llm.provider import (
     TextResult,
 )
 from proposal_agent.retrieval import Retriever, RetrieverConfig
-from proposal_agent.retrieval.pg_store import PostgresChunkStore
+from proposal_agent.retrieval.pg_store import PooledChunkStore
 from proposal_agent.runs import transitions
 from proposal_agent.runs.driver import RunDriver
 from proposal_agent.runs.review import (
@@ -152,9 +152,9 @@ class Env:
         deps = GraphDeps(
             pool=self.pool,
             drafter=NativeDrafter(ledgered, max_tokens=4096),
-            retriever_factory=lambda conn: Retriever(
+            retriever=Retriever(
                 embedder=STUB_EMBEDDER,
-                chunk_store=PostgresChunkStore(conn),
+                chunk_store=PooledChunkStore(self.pool),
                 config=RetrieverConfig(),
                 catalog_baseline=CatalogBaselineEstimates(),
             ),
@@ -242,8 +242,8 @@ async def env(scratch_db: ScratchDb) -> AsyncIterator[Env]:
     )
     transport = httpx.ASGITransport(app=mock_app)
     async with (
-        open_checkpointer(scratch_db.url) as saver,
-        open_db_pool(scratch_db.url) as pool,
+        open_checkpointer(scratch_db.url, max_size=8) as saver,
+        open_db_pool(scratch_db.url, max_size=8) as pool,
         mock_app.router.lifespan_context(mock_app),
         httpx.AsyncClient(transport=transport, base_url="http://mock") as http,
     ):

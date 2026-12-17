@@ -195,6 +195,44 @@ domain schema's bounds. The spike sends the stub DTO; before closing, point the 
 at `proposal_agent.domain.llm_dto.ProposalDto` (or copy its fields) so the confirmed schema
 is the one the backend sends.
 
+## P6 note: runtime decisions
+
+- Admission: one semaphore (`RUN_CONCURRENCY`) shared by new, resumed, retried and recovered
+  segments; the 429 bound (`RUN_QUEUE_MAX`) counts only new runs not yet past their first
+  segment. Recovered work is handed to the executor before readiness, so it queues first.
+- Budgets measure active time: the clock starts once a slot is held, continues from the
+  persisted `active_elapsed_s`, is persisted every 5 s, and is reset by the claim statements
+  themselves (`claim_for_resume`, `claim_retry_delivery`), so a crash right after a claim never
+  inherits the previous segment's time. `segment_started_at` is not read.
+- The deadline wraps `ainvoke` only; the projection is never cancelled half way.
+- Errors outside the graph are settled checkpoint-first: the checkpoint is the truth (CC1), so
+  a durable draft or terminal outcome is projected rather than overwritten with `failed`.
+  Transient database errors are retried for as long as the process runs (owner decision
+  2026-12-16): a status guessed during an outage is wrong, and a run left active after a retry
+  window has no executor until a restart. Shutdown cancels the retry and writes nothing.
+- The reconciler ends a run it cannot place (unknown cell, projection conflict) with reason
+  `recovery_unknown`: `delivery_failed` when it was delivering (CC1, owner decision
+  2026-12-16), `failed` otherwise. Other errors leave the row untouched: they say nothing about
+  the run, and a terminal or schema-mismatched checkpoint must survive for a rollback.
+- A database failure during retrieval (any `OperationalError`: no or a lost connection, a pool
+  timeout, a statement timeout) fails the run (`ChunkStoreUnavailable`) instead of degrading to a lexical or catalog draft that would
+  look like a real answer; the retriever falls back only on its two documented errors.
+- A late error write is bound to the statuses its segment owned, the same rule as the clock
+  writes, so a settle retry never ends a run another segment took over.
+- Active-time writes are bound to their segment (status for drafting, delivery attempt after
+  a claim), so the reset in a claim statement cannot be undone by a late tick.
+- Pool sizing is a setting checked against concurrency; the retrieve node no longer holds a
+  pooled connection while the embedding is ledgered (that nested two acquisitions per segment).
+- Delivery attempts: outcomes that end a delivery are written only for the attempt they
+  started at; a superseded one is dropped and logged, never turned into an error.
+- SSE reads `run_events` by polling (no LISTEN/NOTIFY, no in-process bus): the table is the one
+  source, so replay and live delivery cannot diverge. sse-starlette provides the response and
+  pings.
+- Same origin only: no CORS middleware, JSON content type required on every POST (a cross-site
+  page cannot send a simple request), body cap on the bytes read, 422s without input echo.
+- Live mode fails at startup (`LiveModeUnavailable`) until the P10 adapters exist, rather than
+  silently running the mock composer under `APP_MODE=live`.
+
 ## P4 note: graph durability and write order
 
 - Durability mode: every graph segment runs with `durability="sync"`; LangGraph persists each

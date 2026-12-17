@@ -97,3 +97,11 @@ def test_graph_barrier_needs_test_configuration() -> None:
     assert _settings(graph_barrier_node="draft", testing_enabled=True).graph_barrier_node == "draft"
     with pytest.raises(ValidationError, match="GRAPH_BARRIER_NODE must be one of"):
         _settings(graph_barrier_node="review", testing_enabled=True)
+
+
+def test_pool_size_must_cover_the_running_segments() -> None:
+    # Two pooled connections per running segment plus headroom for requests and SSE.
+    assert _settings(run_concurrency=2).db_pool_max_size == 8
+    with pytest.raises(ValidationError, match="DB_POOL_MAX_SIZE must be >= 2 \\* RUN_CONCURRENCY"):
+        _settings(run_concurrency=3)
+    assert _settings(run_concurrency=3, db_pool_max_size=10).db_pool_max_size == 10

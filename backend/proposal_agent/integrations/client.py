@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from http import HTTPStatus
 
 import httpx
 
@@ -17,6 +18,8 @@ from proposal_agent.integrations.crm import CrmClient
 from proposal_agent.integrations.delivery import DeliveryCall, DeliveryTarget, TaskRef
 from proposal_agent.integrations.http import RetryPolicy, Sleep
 from proposal_agent.integrations.jira import JiraClient
+
+HEALTHZ_PATH = "/healthz"
 
 
 class IntegrationDelivery:
@@ -60,11 +63,27 @@ def build_delivery(
 
 
 @asynccontextmanager
-async def open_delivery(settings: Settings) -> AsyncIterator[IntegrationDelivery]:
-    """The production wiring (P6): one HTTP client to the configured base URL."""
+async def integration_http(settings: Settings) -> AsyncIterator[httpx.AsyncClient]:
+    """The one HTTP client to the configured integrations base URL, redirects off."""
     async with httpx.AsyncClient(
         base_url=settings.integrations_base_url,
         timeout=settings.delivery_timeout_s,
         follow_redirects=False,
     ) as http:
+        yield http
+
+
+@asynccontextmanager
+async def open_delivery(settings: Settings) -> AsyncIterator[IntegrationDelivery]:
+    """Delivery clients over `integration_http` (the lifespan builds the pair itself)."""
+    async with integration_http(settings) as http:
         yield build_delivery(settings, http)
+
+
+async def delivery_target_ready(http: httpx.AsyncClient) -> bool:
+    """True when the integrations service answers its `/healthz` with 200 (CC1 recovery)."""
+    try:
+        response = await http.get(HEALTHZ_PATH)
+    except httpx.HTTPError:
+        return False
+    return response.status_code == HTTPStatus.OK

@@ -34,6 +34,8 @@ DEFAULT_DB_USER = "postgres"
 DEFAULT_DB_HOST = "db"
 DEFAULT_DB_NAME = "proposal_agent"
 DEFAULT_MODEL_CACHE_DIR = "/opt/models"
+# Pool connections kept free of running segments for requests, SSE polls and reviews.
+DB_POOL_HEADROOM = 4
 DEFAULT_LIBRARY_EMBEDDING_MODEL = "BAAI/bge-small-en-v1.5"
 # Hugging Face snapshot commit of the fastembed weights for that model (ADR-003). The
 # Dockerfile ENV carries the same pair; `test_dockerfile_pins_the_settings_model` keeps them equal.
@@ -84,6 +86,29 @@ class Settings(BaseSettings):
     run_deadline_mock_s: float = Field(default=30.0, gt=0)
     run_deadline_live_s: float = Field(default=300.0, gt=0)
 
+    # P6 runtime (CC1). One API worker executes every run: at most `run_concurrency` graph
+    # segments at a time (new, resumed and recovered work share the slots); `run_queue_max`
+    # bounds the new runs admitted by `POST /api/runs` and not yet past their first segment.
+    run_concurrency: int = Field(default=2, ge=1, le=32)
+    # Size of each Postgres pool (application and checkpointer). A segment holds at most two
+    # application connections at once (its node or event write, and the active-time tick),
+    # and requests, SSE polls and reviews need a few more: `_check` enforces
+    # `db_pool_max_size >= 2 * run_concurrency + DB_POOL_HEADROOM`.
+    db_pool_max_size: int = Field(default=8, ge=4, le=100)
+    # Accrued active time is persisted this often while a segment runs (CC1: 5 s).
+    active_time_persist_s: float = Field(default=5.0, gt=0, le=60)
+    # Recovered delivery waits up to this long for the delivery target's /healthz; the wait
+    # is not counted against the delivery budget (compose starts the mock after the api).
+    delivery_ready_timeout_s: float = Field(default=60.0, ge=0, le=600)
+    delivery_ready_poll_s: float = Field(default=1.0, gt=0, le=30)
+    # SSE: how often the stream reads new run events, and the keepalive ping interval.
+    sse_poll_s: float = Field(default=0.25, gt=0, le=10)
+    sse_ping_s: float = Field(default=15.0, gt=0, le=300)
+    # Request body cap for every API request (CC5); nginx applies the same 256 KiB.
+    request_body_max_bytes: int = Field(default=262_144, ge=1024)
+    # Git SHA baked into the image at build time (`APP_GIT_SHA` build arg); "dev" otherwise.
+    app_git_sha: str = Field(default="dev", pattern=r"^[A-Za-z0-9._-]{1,64}$")
+
     # P5 delivery (CC4). The destination is fixed by configuration, never by a payload; the
     # route paths live in the clients. The service credential is a demo value set in
     # docker-compose.yml; it has no default here, and building the delivery client without it
@@ -112,6 +137,11 @@ class Settings(BaseSettings):
     def _check(self) -> Settings:
         if self.brief_min_chars > self.brief_max_chars:
             raise ValueError("brief_min_chars must not exceed brief_max_chars")
+        if self.db_pool_max_size < 2 * self.run_concurrency + DB_POOL_HEADROOM:
+            raise ValueError(
+                f"DB_POOL_MAX_SIZE must be >= 2 * RUN_CONCURRENCY + {DB_POOL_HEADROOM} "
+                "(two connections per running segment plus requests and SSE)"
+            )
         if self.retrieval_candidates_per_mode < self.retrieval_parent_limit:
             raise ValueError("retrieval_candidates_per_mode must be >= retrieval_parent_limit")
         if self.retrieval_force_mode is not None and not self.testing_enabled:
@@ -142,6 +172,17 @@ class Settings(BaseSettings):
         if self.app_mode is AppMode.LIVE:
             return self.run_deadline_live_s
         return self.run_deadline_mock_s
+
+    @property
+    def langsmith_enabled(self) -> bool:
+        """CC5: tracing only in live mode with tracing on AND a key; the key alone never does."""
+        key = self.langsmith_api_key
+        return (
+            self.app_mode is AppMode.LIVE
+            and self.langsmith_tracing
+            and key is not None
+            and bool(key.get_secret_value())
+        )
 
     @property
     def database_url(self) -> SecretStr:

@@ -54,6 +54,8 @@ class RunState(TypedDict, total=False):
     fault: str | None
     intake: dict[str, Any]
     retrieved: list[dict[str, Any]]
+    # Retrieved parent proposals for the UI: id, title, industry, fused score (P6 GET run).
+    similar: list[dict[str, Any]]
     retrieval_mode: str
     hours_ranges: dict[str, dict[str, Any]]
     attempts: int

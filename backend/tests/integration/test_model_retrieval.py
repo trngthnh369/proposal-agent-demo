@@ -41,6 +41,9 @@ async def booted(
     monkeypatch.setenv("DB_HOST", scratch_db.host)
     monkeypatch.setenv("DB_PORT", str(scratch_db.port))
     monkeypatch.setenv("DB_NAME", scratch_db.name)
+    # Since P6 the lifespan builds the delivery clients, which need the service credential
+    # (compose sets it); nothing is delivered in these tests.
+    monkeypatch.setenv("MOCK_SERVICE_TOKEN", "integration-credential")
     get_settings.cache_clear()
     app = FastAPI()
     try:

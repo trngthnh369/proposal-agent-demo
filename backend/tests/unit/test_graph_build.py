@@ -14,7 +14,7 @@ from proposal_agent.runs.transitions import Outcome, RunStatus, status_for_outco
 def _deps(barrier: NodeBarrier | None) -> GraphDeps:
     unused = cast(Any, None)
     return GraphDeps(
-        pool=unused, drafter=unused, retriever_factory=unused, delivery=unused, barrier=barrier
+        pool=unused, drafter=unused, retriever=unused, delivery=unused, barrier=barrier
     )
 
 

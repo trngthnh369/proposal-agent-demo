@@ -83,6 +83,7 @@ from proposal_agent.integrations.delivery import (
     DeliveryTarget,
     idempotency_key,
 )
+from proposal_agent.llm.ledger import LedgerScope, ledger_scope
 from proposal_agent.llm.provider import StopReason
 from proposal_agent.retrieval import Retriever
 from proposal_agent.runs import transitions
@@ -106,7 +107,9 @@ class CandidateMismatch(RuntimeError):
 class GraphDeps:
     pool: AsyncConnectionPool[AsyncConnection]
     drafter: Drafter
-    retriever_factory: Callable[[AsyncConnection], Retriever]
+    # Takes its own pooled connection per query (`PooledChunkStore`): the node holds none
+    # while the brief is embedded and the embedding call is ledgered.
+    retriever: Retriever
     delivery: DeliveryClient
     barrier: NodeBarrier | None = None
 
@@ -179,7 +182,11 @@ class _Nodes:
             if self._deps.barrier is not None:
                 await self._deps.barrier.wait_before(name)
             await self._event(state, EventType.NODE_STARTED, {"node": name})
-            update = await node(state)
+            token = ledger_scope.set(LedgerScope(run_id=state["run_id"], node=name))
+            try:
+                update = await node(state)
+            finally:
+                ledger_scope.reset(token)
             await self._event(state, EventType.NODE_FINISHED, {"node": name})
             return update
 
@@ -196,18 +203,26 @@ class _Nodes:
     async def retrieve(self, state: RunState) -> dict[str, Any]:
         intake = IntakeResult.model_validate(state["intake"])
         capabilities = capabilities_for_proposal(intake.requested_capabilities)
+        result = await self._deps.retriever.retrieve(state["brief"], capabilities=capabilities)
         async with self._deps.pool.connection() as conn:
-            result = await self._deps.retriever_factory(conn).retrieve(
-                state["brief"], capabilities=capabilities
-            )
             ranges = await load_hours_ranges(conn)
         # result.reason may hold raw driver or embedder text (P3 security note): it never
         # enters state, events or the interrupt payload; the retriever logs the failures.
         retrieved = [
             line.model_dump(mode="json") for item in result.items for line in item.line_items
         ]
+        similar = [
+            {
+                "id": item.proposal_id,
+                "title": item.client_name,
+                "industry": item.industry,
+                "score": round(item.score, 4),
+            }
+            for item in result.items
+        ]
         return {
             "retrieved": retrieved,
+            "similar": similar,
             "retrieval_mode": result.mode.value,
             "hours_ranges": {str(k): v.model_dump(mode="json") for k, v in ranges.items()},
         }

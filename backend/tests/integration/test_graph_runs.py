@@ -54,7 +54,7 @@ from proposal_agent.llm.provider import (
     Usage,
 )
 from proposal_agent.retrieval import Retriever, RetrieverConfig
-from proposal_agent.retrieval.pg_store import PostgresChunkStore
+from proposal_agent.retrieval.pg_store import PooledChunkStore
 from proposal_agent.runs import transitions
 from proposal_agent.runs.driver import RunDriver, thread_config
 from proposal_agent.runs.transitions import Outcome
@@ -155,9 +155,9 @@ class Harness:
         deps = GraphDeps(
             pool=self.pool,
             drafter=NativeDrafter(ledgered, max_tokens=4096),
-            retriever_factory=lambda conn: Retriever(
+            retriever=Retriever(
                 embedder=STUB_EMBEDDER,
-                chunk_store=PostgresChunkStore(conn),
+                chunk_store=PooledChunkStore(self.pool),
                 config=RetrieverConfig(),
                 catalog_baseline=CatalogBaselineEstimates(),
             ),
@@ -247,7 +247,10 @@ async def harness(scratch_db: ScratchDb) -> AsyncIterator[Harness]:
     async with await psycopg.AsyncConnection.connect(scratch_db.url, autocommit=True) as conn:
         async with conn.transaction():
             await seed(backend=PostgresSeedBackend(conn), embedder=STUB_EMBEDDER)
-    async with open_checkpointer(scratch_db.url) as saver, open_db_pool(scratch_db.url) as pool:
+    async with (
+        open_checkpointer(scratch_db.url, max_size=8) as saver,
+        open_db_pool(scratch_db.url, max_size=8) as pool,
+    ):
         await saver.setup()
         yield Harness(pool=pool, checkpointer=saver, delivery=StubDelivery())
 

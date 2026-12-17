@@ -20,14 +20,15 @@ from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
 GRAPH_DURABILITY: Final[Literal["sync"]] = "sync"
-POOL_MAX_SIZE = 8
 
 
 @asynccontextmanager
-async def open_db_pool(conninfo: str) -> AsyncIterator[AsyncConnectionPool[AsyncConnection]]:
+async def open_db_pool(
+    conninfo: str, *, max_size: int
+) -> AsyncIterator[AsyncConnectionPool[AsyncConnection]]:
     """Application pool: autocommit connections, tuple rows."""
     pool: AsyncConnectionPool[AsyncConnection] = AsyncConnectionPool(
-        conninfo, min_size=1, max_size=POOL_MAX_SIZE, kwargs={"autocommit": True}, open=False
+        conninfo, min_size=1, max_size=max_size, kwargs={"autocommit": True}, open=False
     )
     await pool.open(wait=True)
     try:
@@ -37,11 +38,11 @@ async def open_db_pool(conninfo: str) -> AsyncIterator[AsyncConnectionPool[Async
 
 
 @asynccontextmanager
-async def open_checkpointer(conninfo: str) -> AsyncIterator[AsyncPostgresSaver]:
+async def open_checkpointer(conninfo: str, *, max_size: int) -> AsyncIterator[AsyncPostgresSaver]:
     """An `AsyncPostgresSaver` on its own pool. Call `setup()` once at startup."""
     kwargs: dict[str, Any] = {"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row}
     pool: AsyncConnectionPool[Any] = AsyncConnectionPool(
-        conninfo, min_size=1, max_size=POOL_MAX_SIZE, kwargs=kwargs, open=False
+        conninfo, min_size=1, max_size=max_size, kwargs=kwargs, open=False
     )
     await pool.open(wait=True)
     try:

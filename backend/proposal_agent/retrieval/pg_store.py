@@ -10,33 +10,51 @@ covered by `tests/integration/test_seed_and_store_pg.py` against a real pgvector
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+import weakref
+from collections.abc import Awaitable, Callable, Sequence
 from decimal import Decimal
+from typing import TypeVar
 
 import numpy as np
 import psycopg
 from pgvector.psycopg import register_vector_async
 from psycopg.rows import dict_row
 from psycopg.sql import SQL
+from psycopg_pool import AsyncConnectionPool
 
 from proposal_agent.domain.schemas import Capability, Category, RetrievedLineItem
 from proposal_agent.retrieval import (
     ChunkHit,
     ChunkStore,
     ChunkStoreError,
+    ChunkStoreUnavailable,
     RetrievedProposal,
     lexical_query,
 )
 
 logger = logging.getLogger(__name__)
 
+_T = TypeVar("_T")
+
+
+def _unavailable(exc: psycopg.Error) -> ChunkStoreUnavailable:
+    """A lost or refused connection (`OperationalError`, `PoolTimeout` included) is not a
+    retrieval result: the retriever must not fall back on it. Driver text stays in the log."""
+    logger.warning("chunk store: database unavailable: %s", exc)
+    return ChunkStoreUnavailable(type(exc).__name__)
+
 
 class PostgresChunkStore(ChunkStore):
     """Reads chunks and library line items from the application Postgres database."""
 
-    def __init__(self, conn: psycopg.AsyncConnection) -> None:
+    def __init__(self, conn: psycopg.AsyncConnection, *, vector_registered: bool = False) -> None:
         self._conn = conn
-        self._vector_registered = False
+        self._vector_registered = vector_registered
+
+    @property
+    def vector_registered(self) -> bool:
+        """Whether pgvector's dumpers are registered on this store's connection."""
+        return self._vector_registered
 
     async def _ensure_vector_type(self) -> None:
         """Register pgvector's dumpers once per connection; numpy arrays then bind as `vector`."""
@@ -91,6 +109,8 @@ class PostgresChunkStore(ChunkStore):
                         existing = hits.get(chunk_hit.proposal_id)
                         if existing is None or chunk_hit.score > existing.score:
                             hits[chunk_hit.proposal_id] = chunk_hit
+        except psycopg.OperationalError as exc:
+            raise _unavailable(exc) from exc
         except psycopg.Error as exc:
             raise ChunkStoreError(f"vector search failed: {exc}") from exc
         return sorted(hits.values(), key=lambda hit: -hit.score)[:limit]
@@ -134,6 +154,8 @@ class PostgresChunkStore(ChunkStore):
                     )
                     for row in await cur.fetchall()
                 ]
+        except psycopg.OperationalError as exc:
+            raise _unavailable(exc) from exc
         except psycopg.Error as exc:
             raise ChunkStoreError(f"lexical search failed: {exc}") from exc
 
@@ -182,6 +204,8 @@ class PostgresChunkStore(ChunkStore):
                             score=1.0,
                         )
                     )
+        except psycopg.OperationalError as exc:
+            raise _unavailable(exc) from exc
         except psycopg.Error as exc:
             raise ChunkStoreError(f"load proposals failed: {exc}") from exc
 
@@ -197,4 +221,50 @@ class PostgresChunkStore(ChunkStore):
         ]
 
 
-__all__ = ["PostgresChunkStore"]
+class PooledChunkStore(ChunkStore):
+    """A `PostgresChunkStore` that borrows a pooled connection for each query only.
+
+    The graph's retrieve node uses this one: the retriever embeds the brief between its
+    queries, and the embedding ledger takes a pooled connection of its own, so holding one
+    connection across the whole retrieval would nest two acquisitions per running segment.
+    """
+
+    def __init__(self, pool: AsyncConnectionPool[psycopg.AsyncConnection]) -> None:
+        self._pool = pool
+        # Pooled connections already carrying pgvector's dumpers (registered once each).
+        self._registered: weakref.WeakSet[psycopg.AsyncConnection] = weakref.WeakSet()
+
+    async def vector_search(
+        self,
+        query_vectors: Sequence[Sequence[float]],
+        *,
+        limit: int,
+        min_cosine: float,
+    ) -> list[ChunkHit]:
+        return await self._with_store(
+            lambda store: store.vector_search(query_vectors, limit=limit, min_cosine=min_cosine)
+        )
+
+    async def lexical_search(self, query_text: str, *, limit: int) -> list[ChunkHit]:
+        return await self._with_store(lambda store: store.lexical_search(query_text, limit=limit))
+
+    async def load_proposals(self, proposal_ids: Sequence[str]) -> list[RetrievedProposal]:
+        return await self._with_store(lambda store: store.load_proposals(proposal_ids))
+
+    async def _with_store(self, op: Callable[[PostgresChunkStore], Awaitable[_T]]) -> _T:
+        # Query errors are already mapped by `PostgresChunkStore`; a psycopg error here comes
+        # from taking or returning the connection (`PoolTimeout` included).
+        try:
+            async with self._pool.connection() as conn:
+                store = PostgresChunkStore(conn, vector_registered=conn in self._registered)
+                result = await op(store)
+                if store.vector_registered:
+                    self._registered.add(conn)
+                return result
+        except ChunkStoreError:
+            raise
+        except psycopg.Error as exc:
+            raise _unavailable(exc) from exc
+
+
+__all__ = ["PooledChunkStore", "PostgresChunkStore"]

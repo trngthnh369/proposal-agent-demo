@@ -25,7 +25,7 @@ import logging
 import re
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Protocol
 
 from proposal_agent.domain.schemas import (
@@ -58,6 +58,16 @@ _PARAGRAPH_BREAK_RE = re.compile(r"\n\s*\n")
 
 class ChunkStoreError(RuntimeError):
     """Raised when the backing store cannot answer a retrieval request."""
+
+
+class ChunkStoreUnavailable(RuntimeError):
+    """The database failed under the store (any `OperationalError`: no or a lost connection,
+    a pool timeout, but also a statement timeout or a full disk): not a retrieval result.
+
+    Deliberately not a `ChunkStoreError`: the retriever never degrades to another mode on it,
+    because a lexical or catalog draft made during a database blip would look like a real
+    answer. It propagates, and the run fails with the error's type as its reason.
+    """
 
 
 @dataclass(frozen=True)
@@ -274,9 +284,8 @@ class Retriever:
             except (EmbedderError, ChunkStoreError) as exc:
                 vector_error = str(exc)
                 logger.warning("vector retrieval failed, falling back: %s", exc)
-            except Exception as exc:  # pragma: no cover - defensive, surfaced in ledger
-                vector_error = str(exc)
-                logger.exception("vector retrieval raised unexpectedly: %s", exc)
+            # Anything else (a database error in the embedding ledger, a bug) propagates and
+            # fails the run: only the two documented errors may turn into a fallback mode.
 
         try:
             lexical_hits = await self._store.lexical_search(
@@ -298,13 +307,18 @@ class Retriever:
         else:
             return self._make_catalog_result(capabilities, reason="no vector candidate accepted")
 
-        ranked_proposal_ids = self._fuse(vector_hits, lexical_hits, mode=mode)
-        if not ranked_proposal_ids:
+        fused = self._fuse(vector_hits, lexical_hits, mode=mode)
+        if not fused:
             return self._make_catalog_result(capabilities, reason="fusion empty")
 
-        top_ids = ranked_proposal_ids[: self._config.max_parent_proposals]
+        top = fused[: self._config.max_parent_proposals]
+        top_ids = [proposal_id for proposal_id, _ in top]
         proposals = await self._store.load_proposals(top_ids)
-        ordered = _reorder_by(proposals, top_ids)
+        # The store loads proposal content only; the score shown to the reviewer is the
+        # fused reciprocal-rank score that ordered them.
+        ordered = [
+            replace(p, score=dict(top)[p.proposal_id]) for p in _reorder_by(proposals, top_ids)
+        ]
         reason_prefix = "forced" if force is not None else "accepted"
         return RetrievalResult(
             mode=mode,
@@ -318,7 +332,7 @@ class Retriever:
         lexical_hits: Sequence[ChunkHit],
         *,
         mode: RetrievalMode,
-    ) -> list[str]:
+    ) -> list[tuple[str, float]]:
         """Collapse chunk hits to parent-proposal ranked lists, de-duplicated, then fused.
 
         In `vector` mode the lexical list only re-ranks parents the vector search accepted:
@@ -334,7 +348,7 @@ class Retriever:
             fused = reciprocal_rank_fusion([ranked_vector, reranker])
         else:
             fused = reciprocal_rank_fusion([ranked_lexical])
-        return [proposal_id for proposal_id, _ in fused]
+        return list(fused)
 
     def _make_catalog_result(
         self,
@@ -389,6 +403,7 @@ __all__ = [
     "ChunkHit",
     "ChunkStore",
     "ChunkStoreError",
+    "ChunkStoreUnavailable",
     "RetrievalResult",
     "RetrievedProposal",
     "Retriever",

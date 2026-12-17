@@ -41,6 +41,14 @@ class RunStatus(StrEnum):
 
 
 TERMINAL_STATUSES = frozenset({RunStatus.COMPLETED, RunStatus.REJECTED, RunStatus.FAILED})
+NONTERMINAL_STATUSES = frozenset(set(RunStatus) - TERMINAL_STATUSES)
+# Statuses whose segment clock runs (CC1): never queued, awaiting_review or delivery_failed.
+ACTIVE_STATUSES = frozenset({RunStatus.RUNNING, RunStatus.RESUMING, RunStatus.DELIVERING})
+# The statuses a segment owns while it runs: drafting (queued until marked running), and a
+# segment after a claimed decision or a delivery retry. Clock writes and late error writes
+# are bound to them (`record_active_time`, `finish(only_from=...)`).
+DRAFTING_STATUSES = frozenset({RunStatus.QUEUED, RunStatus.RUNNING})
+DECISION_STATUSES = frozenset({RunStatus.RESUMING, RunStatus.DELIVERING})
 
 
 class EventType(StrEnum):
@@ -89,6 +97,9 @@ _FINISH_FROM: Mapping[RunStatus, tuple[RunStatus, ...]] = {
     RunStatus.DELIVERY_FAILED: (RunStatus.DELIVERING,),
 }
 
+# Outcomes that end a delivery; guarded by the delivery attempt they started with (CC1).
+_DELIVERY_OUTCOMES = frozenset({RunStatus.COMPLETED, RunStatus.DELIVERY_FAILED})
+
 # Columns a transition may set besides status; a fixed allowlist, never caller-supplied names.
 _UPDATABLE = frozenset({"failure_reason", "current_version", "retrieval_mode"})
 
@@ -99,6 +110,10 @@ def status_for_outcome(outcome: Outcome) -> RunStatus:
 
 class IllegalTransition(RuntimeError):
     """The run is not in a status the requested transition starts from."""
+
+
+class StaleDeliveryAttempt(IllegalTransition):
+    """A delivery outcome from an earlier attempt; an accepted `retry-delivery` superseded it."""
 
 
 class ProjectionConflict(RuntimeError):
@@ -120,6 +135,60 @@ async def create_run(conn: AsyncConnection, *, brief: str, fault: str | None) ->
 
 async def mark_running(conn: AsyncConnection, run_id: str) -> None:
     await _transition(conn, run_id, RunStatus.RUNNING, (RunStatus.QUEUED,))
+
+
+async def requeue(conn: AsyncConnection, run_id: str) -> None:
+    """`running` with no checkpoint -> `queued` (CC1 recovery: re-enqueue from the brief)."""
+    await _transition(conn, run_id, RunStatus.QUEUED, (RunStatus.RUNNING,))
+
+
+async def claim_retry_delivery(conn: AsyncConnection, run_id: str) -> int | None:
+    """`delivery_failed` -> `delivering` in one conditional update (`retry-delivery`, CC1).
+
+    Increments the persisted `delivery_attempt` and starts a fresh delivery budget: the
+    accrued active time is reset in the same statement, so a crash right after the claim
+    recovers with the new budget. Returns the new attempt, or None when nothing was claimed.
+    """
+    async with conn.transaction():
+        cur = await conn.execute(
+            "UPDATE runs SET status = %s, delivery_attempt = delivery_attempt + 1, "
+            "active_elapsed_s = 0, updated_at = now() "
+            "WHERE id = %s AND status = %s RETURNING delivery_attempt, current_version",
+            (RunStatus.DELIVERING.value, run_id, RunStatus.DELIVERY_FAILED.value),
+        )
+        row = await cur.fetchone()
+        if row is None:
+            return None
+        attempt, version = int(row[0]), int(row[1])
+        await _insert_event(
+            conn, run_id, EventType.DELIVERING, {"version": version, "delivery_attempt": attempt}
+        )
+    return attempt
+
+
+async def record_active_time(
+    conn: AsyncConnection, run_id: str, elapsed_s: float, *, delivery_attempt: int | None
+) -> None:
+    """Persist the accrued active time of the current segment (every 5 s, CC1).
+
+    The write is bound to the segment that measured it, so a tick still in flight when the
+    segment ends never overwrites the reset a new claim made in the claim statement:
+    - a drafting segment (`delivery_attempt` None) writes only while the run is `running`;
+      the review claim moves it to `resuming`, which such a tick no longer matches;
+    - a decision or delivery segment writes only while the run is `resuming` / `delivering`
+      at the attempt it started with; a `retry-delivery` claim increments the attempt.
+    """
+    if delivery_attempt is None:
+        await conn.execute(
+            "UPDATE runs SET active_elapsed_s = %s WHERE id = %s AND status = %s",
+            (elapsed_s, run_id, RunStatus.RUNNING.value),
+        )
+        return
+    await conn.execute(
+        "UPDATE runs SET active_elapsed_s = %s WHERE id = %s AND status = ANY(%s) "
+        "AND delivery_attempt = %s",
+        (elapsed_s, run_id, [s.value for s in DECISION_STATUSES], delivery_attempt),
+    )
 
 
 async def append_event(
@@ -171,10 +240,12 @@ async def claim_for_resume(conn: AsyncConnection, run_id: str, expected_version:
 
     Returns False when no row was claimed (stale version or a decision already taken); the
     P5 service answers 409 then. No event: the next lifecycle event comes from the outcome.
+    The same statement starts the fresh decision-to-terminal budget (CC1) by resetting the
+    accrued active time, so a crash right after the claim never inherits the drafting time.
     """
     async with conn.transaction():
         cur = await conn.execute(
-            "UPDATE runs SET status = %s, updated_at = now() "
+            "UPDATE runs SET status = %s, active_elapsed_s = 0, updated_at = now() "
             "WHERE id = %s AND status = %s AND current_version = %s",
             (
                 RunStatus.RESUMING.value,
@@ -234,15 +305,30 @@ async def finish(
     *,
     reason: str | None = None,
     task_refs: Sequence[Mapping[str, Any]] = (),
+    delivery_attempt: int | None = None,
+    repair: bool = False,
+    only_from: Collection[RunStatus] | None = None,
 ) -> None:
     """Write a segment outcome other than `awaiting_review` (see `publish_draft`).
 
     `completed` also writes a `tasks_created` event with the task references, in the same
     transaction as the terminal event.
+
+    `delivery_attempt` (CC1): an outcome that ends a delivery (`completed`,
+    `delivery_failed`) is written only while the run is still at that attempt; otherwise an
+    accepted `retry-delivery` superseded it and `StaleDeliveryAttempt` is raised.
+    `repair` (reconciler only): the durable checkpoint is terminal, so the outcome is copied
+    from any nonterminal status.
+    `only_from` narrows the allowed statuses to the ones the writing segment owns, so an
+    error recorded late (a settle retry) never ends a run another segment has taken over.
     """
     status = status_for_outcome(outcome)
     if status is RunStatus.AWAITING_REVIEW:
         raise ValueError("use publish_draft for awaiting_review")
+    allowed: Collection[RunStatus] = NONTERMINAL_STATUSES if repair else _FINISH_FROM[status]
+    if only_from is not None:
+        allowed = [s for s in allowed if s in only_from]
+    attempt = delivery_attempt if status in _DELIVERY_OUTCOMES else None
     async with conn.transaction():
         if status is RunStatus.COMPLETED:
             await _lock_run(conn, run_id)
@@ -256,11 +342,48 @@ async def finish(
             conn,
             run_id,
             status,
-            _FINISH_FROM[status],
+            allowed,
             event=EventType(status.value),
             payload=payload,
             fields=fields,
+            delivery_attempt=attempt,
         )
+
+
+async def repair_terminal_event(
+    conn: AsyncConnection, run_id: str, *, task_refs: Sequence[Mapping[str, Any]] = ()
+) -> bool:
+    """Write the lifecycle event a terminal run is missing (CC1 write-ordering repair).
+
+    A `completed` run also gets its `tasks_created` event when that is missing too. Returns
+    True when an event was written.
+    """
+    async with conn.transaction():
+        status = await _lock_run(conn, run_id)
+        if status not in TERMINAL_STATUSES:
+            return False
+        if await _has_event(conn, run_id, EventType(status.value)):
+            return False
+        if status is RunStatus.COMPLETED and not await _has_event(
+            conn, run_id, EventType.TASKS_CREATED
+        ):
+            await _insert_event(conn, run_id, EventType.TASKS_CREATED, {"tasks": list(task_refs)})
+        payload: dict[str, Any] = {"repaired": True}
+        if status is RunStatus.FAILED:
+            cur = await conn.execute("SELECT failure_reason FROM runs WHERE id = %s", (run_id,))
+            row = await cur.fetchone()
+            if row is not None and row[0] is not None:
+                payload["reason"] = row[0]
+        await _insert_event(conn, run_id, EventType(status.value), payload)
+    return True
+
+
+async def _has_event(conn: AsyncConnection, run_id: str, event_type: EventType) -> bool:
+    cur = await conn.execute(
+        "SELECT 1 FROM run_events WHERE run_id = %s AND type = %s LIMIT 1",
+        (run_id, event_type.value),
+    )
+    return await cur.fetchone() is not None
 
 
 async def _lock_run(conn: AsyncConnection, run_id: str) -> RunStatus:
@@ -280,6 +403,7 @@ async def _transition(
     event: EventType | None = None,
     payload: Mapping[str, Any] | None = None,
     fields: Mapping[str, Any] | None = None,
+    delivery_attempt: int | None = None,
 ) -> None:
     extra = dict(fields or {})
     unknown = set(extra) - _UPDATABLE
@@ -287,15 +411,31 @@ async def _transition(
         raise ValueError(f"not updatable by a transition: {sorted(unknown)}")
     assignments: list[sql.Composable] = [sql.SQL("status = %(to)s"), sql.SQL("updated_at = now()")]
     assignments += [sql.SQL("{} = %({})s").format(sql.Identifier(k), sql.SQL(k)) for k in extra]
-    query = sql.SQL(
-        "UPDATE runs SET {} WHERE id = %(id)s AND status = ANY(%(from)s) RETURNING id"
-    ).format(sql.SQL(", ").join(assignments))
-    params = {"to": to.value, "id": run_id, "from": [s.value for s in allowed_from], **extra}
+    condition: sql.Composable = sql.SQL("id = %(id)s AND status = ANY(%(from)s)")
+    if delivery_attempt is not None:
+        condition = sql.SQL("{} AND delivery_attempt = %(attempt)s").format(condition)
+    query = sql.SQL("UPDATE runs SET {} WHERE {} RETURNING id").format(
+        sql.SQL(", ").join(assignments), condition
+    )
+    from_values = [s.value for s in allowed_from]
+    params = {"to": to.value, "id": run_id, "from": from_values, "attempt": delivery_attempt}
+    params |= extra
     async with conn.transaction():
         cur = await conn.execute(query, params)
         if await cur.fetchone() is None:
-            current = await conn.execute("SELECT status FROM runs WHERE id = %s", (run_id,))
+            current = await conn.execute(
+                "SELECT status, delivery_attempt FROM runs WHERE id = %s", (run_id,)
+            )
             row = await current.fetchone()
+            if (
+                row is not None
+                and delivery_attempt is not None
+                and row[0] in from_values
+                and row[1] != delivery_attempt
+            ):
+                raise StaleDeliveryAttempt(
+                    f"run {run_id}: delivery attempt {delivery_attempt} superseded by {row[1]}"
+                )
             found = row[0] if row else "missing"
             raise IllegalTransition(f"run {run_id}: {found} -> {to} is not allowed")
         if event is not None:

@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+import psycopg
 import pytest
 
 from proposal_agent.domain.schemas import (
@@ -21,6 +22,7 @@ from proposal_agent.retrieval import (
     ChunkHit,
     ChunkStore,
     ChunkStoreError,
+    ChunkStoreUnavailable,
     RetrievalResult,
     RetrievedProposal,
     Retriever,
@@ -29,6 +31,7 @@ from proposal_agent.retrieval import (
     lexical_query,
     reciprocal_rank_fusion,
 )
+from proposal_agent.retrieval.pg_store import PostgresChunkStore
 
 
 @dataclass
@@ -188,6 +191,9 @@ def test_retriever_returns_vector_mode_when_a_candidate_passes_threshold() -> No
     assert result.mode is RetrievalMode.VECTOR
     # RRF: L002 is in both lists, so the lexical re-rank lifts it above L001.
     assert [item.proposal_id for item in result.items] == ["L002", "L001"]
+    # Each item carries the fused score that ordered it (shown in the UI, P6).
+    assert result.items[0].score == pytest.approx(1 / 62 + 1 / 61)  # vector #2, lexical #1
+    assert result.items[1].score == pytest.approx(1 / 61)  # vector #1 only
 
 
 def test_retriever_falls_back_to_lexical_when_embedder_raises() -> None:
@@ -251,6 +257,47 @@ def test_retriever_returns_catalog_baseline_when_embedder_fails_and_fts_misses()
     result = _run(retriever.retrieve("brief"))
     assert result.mode is RetrievalMode.CATALOG_BASELINE
     assert "no lexical match" in (result.reason or "")
+
+
+class UnreachableStore(FakeStore):
+    """A store whose database cannot be reached at all (no pooled connection)."""
+
+    async def vector_search(
+        self, query_vectors: Sequence[Sequence[float]], *, limit: int, min_cosine: float
+    ) -> list[ChunkHit]:
+        raise ChunkStoreUnavailable("PoolTimeout")
+
+
+def test_retriever_never_degrades_when_the_store_is_unreachable() -> None:
+    store = UnreachableStore(
+        vector_rank=[], lexical_rank=[ChunkHit("c1", "L001", 0.5)], proposals={}
+    )
+    retriever = Retriever(embedder=StubEmbedder(), chunk_store=store)
+    with pytest.raises(ChunkStoreUnavailable):
+        _run(retriever.retrieve("brief about a storefront"))
+
+
+class _DroppedConnection:
+    """A psycopg connection stand-in whose server went away mid-query."""
+
+    def cursor(self, **kwargs: object) -> _DroppedConnection:
+        return self
+
+    async def __aenter__(self) -> _DroppedConnection:
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        return None
+
+    async def execute(self, *args: object) -> None:
+        raise psycopg.OperationalError("server closed the connection unexpectedly")
+
+
+def test_a_connection_lost_mid_query_is_unavailable_not_an_empty_result() -> None:
+    store = PostgresChunkStore(_DroppedConnection())  # type: ignore[arg-type]
+    with pytest.raises(ChunkStoreUnavailable) as excinfo:
+        _run(store.lexical_search("storefront migration", limit=5))
+    assert str(excinfo.value) == "OperationalError"  # no driver text
 
 
 def test_lexical_query_strips_operators_and_joins_words_with_or() -> None:

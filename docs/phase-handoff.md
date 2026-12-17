@@ -3,6 +3,127 @@
 Append-only running log of what each phase left in place, decisions taken and anything the
 next phase has to watch out for. One section per phase; latest first.
 
+## P6 - API runtime (2026-12-16)
+
+What landed
+
+- **Routes** (`api/routes.py`, models in `api/schemas.py`): `GET /api/samples`, `GET /api/meta`,
+  `POST /api/runs` (202; 422 `brief_too_short` / `brief_too_long` on the canonical text, 422
+  `fault_not_allowed_in_live_mode`, 429 `run_queue_full`), `GET /api/runs/{id}`,
+  `GET /api/runs/{id}/events` (SSE), `POST /api/runs/{id}/review` (the P5 `ReviewResult` as is),
+  `POST /api/runs/{id}/retry-delivery` (202 with the new `delivery_attempt`, 409
+  `run_not_delivery_failed`), `GET /api/runs/{id}/ledger` (LLM and embedding rows apart, per-node
+  totals). Errors are `{"error": <code>, ...}`; unknown or malformed run ids are 404
+  `run_not_found`. `GET /api/runs/{id}` reads status, proposal (with stored totals) and gates
+  from the projections and the similar proposals, per-attempt validation and task references
+  from the checkpoint; `trace_url` is always null until LangSmith export exists (P10). The run
+  row, its `current_version` proposal and that version's gates come from one REPEATABLE READ
+  snapshot, and the checkpoint is read after it, so it is never behind the status.
+- **Guards** (`api/guards.py`): every `POST /api/*` must be `application/json` (415, also the
+  bodyless `retry-delivery`, so no cross-site simple request reaches it); a body cap on the bytes
+  actually read (413, `REQUEST_BODY_MAX_BYTES`, 256 KiB like nginx); 422s list locations and
+  messages but never echo the input. No CORS middleware.
+- **Executor** (`runs/service.py`, implements P5's `RunScheduler`): one `asyncio.Semaphore`
+  (`RUN_CONCURRENCY`, default 2) for new, resumed, retried and recovered segments; the queue
+  bound (`RUN_QUEUE_MAX`) counts only new runs admitted by `POST /api/runs` and not yet past their
+  first segment. The budget clock starts after the slot is acquired, continues from the
+  persisted `runs.active_elapsed_s`, and is persisted every `ACTIVE_TIME_PERSIST_S` (5 s);
+  `claim_for_resume` and the retry-delivery claim reset it in the claim's own statement. Shutdown
+  cancels and awaits the tasks and writes no status. A segment that crashes outside the graph
+  (a database error while projecting, for example) is settled after its slot is released,
+  checkpoint-first (`RunDriver.settle`): a terminal checkpoint, or a review interrupt on a
+  `running` run, is projected, never overwritten with `failed` (a `resuming` run's interrupt is
+  the review its resume never got past, so that run gets the error). Transient database errors
+  (`OperationalError`, which includes `PoolTimeout`) are retried with capped backoff for as long
+  as the process runs; shutdown cancels the retry and writes nothing (one traceback, then one
+  log line with the SQLSTATE per retry). A late error write is bound to the statuses the crashed
+  segment owned (`transitions.DRAFTING_STATUSES` / `DECISION_STATUSES`, `finish(only_from=)`),
+  so a settle that outlived a review claim or a retry-delivery claim writes nothing. A segment
+  whose own outcome write was interrupted keeps its reason (`deadline`, for example). A new run
+  frees its queue place when its segment ends, before any settle retry; a clock tick waits at
+  most `ACTIVE_TIME_PERSIST_S` for a connection. Accepted gaps (P8 hardening candidates): a
+  transient error before or inside the graph still fails the run, also an approved run before
+  delivery (only the settle is retried); a persistent `OperationalError` that is not an outage
+  (refused credentials, a full disk) keeps a settle retrying, and its run active, until a
+  restart, visible only as one log line per retry; a reconciler row left untouched after an
+  unexpected error (`report.errored`) stays active until a later start; a claim whose
+  acknowledgement is lost (`retry-delivery`) has no executor until a restart.
+- **Driver**: the budget bounds `ainvoke` only (never the projection); an overrun is reason
+  `deadline`, `failed` before delivery and `delivery_failed` once `delivering`; a `TimeoutError`
+  raised inside a node is an internal error, not a deadline. Outcomes that end a delivery carry
+  the attempt they started at; a superseded attempt is dropped (`StaleDeliveryAttempt`, logged).
+- **Transitions**: `requeue` (running -> queued), `claim_retry_delivery` (delivery_failed ->
+  delivering, `delivery_attempt + 1`, fresh budget, `delivering` event with the attempt),
+  `record_active_time` (bound to its segment: a drafting tick lands only while `running`, a
+  decision or delivery tick only at the attempt it started with, so a late tick never undoes a
+  claim's reset), `finish(..., delivery_attempt=, repair=)`, `repair_terminal_event`.
+- **Reconciler** (`runs/reconciler.py`): status x checkpoint shape (no checkpoint, mid-graph,
+  pending interrupt, terminal), the table in its docstring; publishes, copies terminal outcomes
+  and repairs missing terminal events before readiness; returns START / CONTINUE / RESUME work
+  that the executor runs after readiness. `resuming` and `delivering` recoveries first wait
+  (bounded by `DELIVERY_READY_TIMEOUT_S`, outside the slot and the budget) for the mock's
+  `/healthz`, because compose starts the mock only once the api is healthy. A run the table
+  cannot place (an unknown cell, or a projection conflict) ends with reason `recovery_unknown`
+  and its event: `delivery_failed` if it was delivering (CC1), `failed` otherwise, and a run
+  already in `delivery_failed` is left. Any other error while reconciling a row (an unreadable
+  or schema-mismatched checkpoint, a closed connection) leaves the row untouched and logged
+  (`report.errored`), so a terminal checkpoint is never ended as `recovery_unknown`; a transient
+  database error fails startup. `mark_unapplied` runs before a recovery that may re-run `draft`.
+- **Events** (`runs/events.py`): the SSE stream polls `run_events` for `seq > Last-Event-ID`
+  (`SSE_POLL_S`), so live and replay are one query; it ends after `completed`, `rejected` or
+  `failed`, or when the run is terminal and drained; keepalive pings every `SSE_PING_S`.
+- **Ledger**: the brief embedding is a `kind = 'embedding'` row (node `retrieve`, provider
+  `local`, known zero cost, NULL tokens) via `LedgeredEmbedder`; the run and node come from the
+  `ledger_scope` context variable the graph's node wrapper sets. The seed is not ledgered.
+- **Graph state** gained `similar` (retrieved parent id, title = synthetic client name,
+  industry, fused score). `GraphDeps.retriever` replaces `retriever_factory(conn)`: the retriever
+  uses `PooledChunkStore`, which borrows a connection per query (pgvector registered once per
+  connection), so the retrieve node holds none while the embedding call (and its ledger row)
+  takes one. Any `OperationalError` under the store (no or a lost connection, a pool timeout, a
+  statement timeout) raises `ChunkStoreUnavailable`, which the retriever never turns into a fallback mode; only
+  `EmbedderError` and `ChunkStoreError` (a query error) fall back, and any other error fails the
+  run instead of drafting from a lexical or catalog baseline during a database blip.
+- **Pools**: both Postgres pools are sized by `DB_POOL_MAX_SIZE` (default 8); settings refuse a
+  value under `2 * RUN_CONCURRENCY + 4` (two connections per running segment, plus requests, SSE
+  and reviews).
+- **Lifespan**: builds provider (mock only; live raises `LiveModeUnavailable` until P10), the
+  integrations HTTP client, graph, driver, executor, review service, reconciler; readiness
+  turns green after classification. `/api/healthz` readiness also checks the advisory-lock
+  connection (P3 liveness note). `RuntimeOverrides` is the test seam (settings, embedder,
+  provider, delivery HTTP client, barrier).
+- **OpenAPI**: `python -m proposal_agent.cli.export_openapi` writes `frontend/openapi.json`;
+  `--check` (and a unit test) fails when it is stale.
+- **Build**: `APP_GIT_SHA` build arg (compose passes `${APP_GIT_SHA:-dev}`) for `GET /api/meta`.
+- **Tests**: `tests/integration/test_api_runs.py` (every route, 409 / 422 / 404, concurrent
+  approves, replay; `-m model`: a sample brief as the UI sends it is `vector`, warm POST to
+  `awaiting_review` under 5 s), `test_recovery.py` (each CC1 row with an in-process restart),
+  `test_runtime.py` (budgets; admission with a recovered run executing while new runs fill the
+  queue and a review is still accepted; SSE reconnect over a real uvicorn socket; stale attempt;
+  late clock ticks; a transient or permanent projection error; a database outage settled once the
+  database is back; shutdown during an outage left to recovery; a failed resume never
+  republished; a deadline keeping its reason), `test_recovery.py` (also unknown cells ended and
+  unexpected errors left untouched), `tests/api/test_guards_and_openapi.py`. `scripts/compose-smoke.sh` now drives one run
+  through nginx (create, SSE, approve, mock page, ledger).
+
+Obligations P6 leaves for later phases
+
+- **P7**: generate types from `frontend/openapi.json`; send `Content-Type: application/json` on
+  every POST (also `retry-delivery`, body `{}`); keep one `submission_id` per click across
+  retries; reconnect SSE with `Last-Event-ID` (EventSource does it itself); a stream stays open
+  in `awaiting_review` and `delivery_failed`.
+- **P8**: process-kill tests can reuse the barrier and `tests/support/runtime_app.py`; the
+  executor writes nothing on cancel, so a SIGKILL and a clean stop leave the same state.
+- **P10**: live adapters (`build_provider` raises for live mode today); classify a deadline
+  cancellation as `timeout` in the ledger if wanted (it is `cancelled` now); `trace_url`.
+- Integration tests that migrate scratch databases concurrently on one cluster can race on
+  `ALTER ROLE mock_svc` ("tuple concurrently updated"); run the files sequentially (CI does).
+- Admission is per process: the queue bound and semaphore assume the single api worker (CC1).
+- Known small gaps (review, LOW): a re-run of `retrieve` after recovery records a second
+  embedding row (only `draft` rows are reclassified `unapplied`); SSE streams are not capped per client (each polls the pool 4 times a
+  second); the api trusts nginx for the Host check (no `TrustedHostMiddleware`, port 8000 is
+  never published); `/api/docs` loads Swagger from a CDN that the nginx CSP blocks.
+- **P8**: these are candidates for hardening (stream cap or LISTEN/NOTIFY, TrustedHost).
+
 ## P5 - Review service and idempotent delivery (2026-12-16)
 
 What landed
