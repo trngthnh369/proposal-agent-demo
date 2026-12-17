@@ -113,6 +113,8 @@ async def meta(runtime: RuntimeDep) -> MetaView:
         corpus_version=runtime.corpus_version,
         app_version=settings.app_git_sha,
         langsmith_enabled=settings.langsmith_enabled,
+        brief_min_chars=settings.brief_min_chars,
+        brief_max_chars=settings.brief_max_chars,
     )
 
 

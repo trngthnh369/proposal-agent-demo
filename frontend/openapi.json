@@ -407,6 +407,14 @@
             "title": "App Version",
             "type": "string"
           },
+          "brief_max_chars": {
+            "title": "Brief Max Chars",
+            "type": "integer"
+          },
+          "brief_min_chars": {
+            "title": "Brief Min Chars",
+            "type": "integer"
+          },
           "corpus_version": {
             "title": "Corpus Version",
             "type": "string"
@@ -438,7 +446,9 @@
           "embedding_revision",
           "corpus_version",
           "app_version",
-          "langsmith_enabled"
+          "langsmith_enabled",
+          "brief_min_chars",
+          "brief_max_chars"
         ],
         "title": "MetaView",
         "type": "object"

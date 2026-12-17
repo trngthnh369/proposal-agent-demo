@@ -75,6 +75,7 @@ async def test_run_lifecycle_over_http_from_brief_to_delivered_tasks(env: AppEnv
         assert meta["mode"] == "mock" and meta["langsmith_enabled"] is False
         assert meta["embedding_model"] == "stub-embed-v1" and meta["app_version"] == "dev"
         assert len(meta["corpus_version"]) == 16
+        assert (meta["brief_min_chars"], meta["brief_max_chars"]) == (20, 20_000)
 
         samples = (await client.http.get("/api/samples")).json()
         assert [s["id"] for s in samples][:1] == ["sample-01"]

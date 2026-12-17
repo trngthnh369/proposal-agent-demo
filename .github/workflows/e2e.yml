@@ -1,0 +1,62 @@
+name: e2e
+
+# Same triggers as ci.yml: phase branches are pushed without a pull request, so every push runs.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  playwright:
+    name: playwright golden path (compose, mock mode)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: install the frontend dependencies and the Playwright browser
+        working-directory: frontend
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
+      # --build: the images under test are built from this commit, never a cached older one.
+      - name: start the stack (no .env, mock mode)
+        run: |
+          test ! -e .env
+          APP_GIT_SHA=$(git rev-parse --short HEAD) docker compose up --build --wait --wait-timeout 600
+      - name: playwright
+        working-directory: frontend
+        env:
+          CI: "true"
+          E2E_BASE_URL: http://127.0.0.1:8080
+          E2E_SCREENSHOT_DIR: ${{ github.workspace }}/frontend/test-results/screenshots
+        run: |
+          mkdir -p "$E2E_SCREENSHOT_DIR"
+          npx playwright test
+      - name: upload videos, screenshots and the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-results
+          path: |
+            frontend/test-results/
+            frontend/playwright-report/
+          retention-days: 14
+          if-no-files-found: warn
+      - name: logs on failure
+        if: failure()
+        run: docker compose logs --tail 200
+      - name: tear down
+        if: always()
+        run: docker compose down -v

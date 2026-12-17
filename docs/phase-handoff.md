@@ -3,6 +3,72 @@
 Append-only running log of what each phase left in place, decisions taken and anything the
 next phase has to watch out for. One section per phase; latest first.
 
+## P7 - Frontend, E2E, draft quick start (2026-12-17)
+
+Upgrade baseline for P8: the P8 volume upgrade check starts from the commit that introduced this
+section. A file cannot name the SHA of the commit that contains it, so find it with
+`git log -S "## P7" -- docs/phase-handoff.md` (the oldest commit listed).
+
+What landed
+
+- **Typed API** (`frontend/src/api/`): `generated/schema.ts` from `frontend/openapi.json` via
+  `openapi-typescript` (`npm run gen:api`; CI runs `npm run gen:api:check` and fails on drift;
+  the file is LF by `.gitattributes`). `openapi-typescript` 7 declares a TypeScript 5 peer; an npm
+  `overrides` entry points it at the repo's TypeScript 6, which it runs fine with. `client.ts`
+  sends `Content-Type: application/json` on every POST (`retry-delivery` sends `{}`).
+- **Meta**: `GET /api/meta` gained `brief_min_chars` and `brief_max_chars` (from `Settings`), so
+  the brief page shows the limits the API enforces.
+- **Event stream** (`api/sse.ts`): a fetch-based reader, not `EventSource`: a reconnect sends
+  `Last-Event-ID` also after an HTTP error such as a 502 while the api restarts (EventSource gives
+  up there, and a new one would replay from seq 0), events are de-duplicated by seq, the stream
+  is closed after `completed`, `rejected` or `failed`, backoff is capped at 5 s. The run page
+  treats `GET /api/runs/{id}` as the source of truth and refetches it (and the ledger, settled
+  independently) on every event and after each reconnect; older answers are dropped, and a failed
+  load retries every 3 s (no event may follow a terminal one).
+- **Review** (`components/ReviewPanel.tsx`, `lib/edits.ts`, `api/review.ts`): editable scope items,
+  line items (scope mapping, category, description, hours, rate), assumptions, risks and
+  exclusions, with add and remove; the edit is built field by field (no `stated_totals`, no
+  totals), hours and rates are sent as the typed strings; nothing changed -> an approve without
+  `edits`. One `submission_id` (`crypto.randomUUID()`) per click, reused for network errors and
+  502/503/504 retries. 409 handling: `blocking_gates_failed` / `advisory_override_required` show
+  the returned results and keep the edits; a stale version reloads the run with a notice and
+  drops the edits. A totals preview (`lib/money.ts`, BigInt hundredths, half-up per line like
+  `domain/totals.py`) is labelled as a preview.
+- **Other panels**: timeline from the event stream; retrieval mode badge and similar proposals;
+  delivery state with "Retry delivery" in `delivery_failed`; task references and the link to
+  `/mock/?run_id=<id>` once completed; cost panel per node (LLM rows "simulated" in mock, the
+  embedding row "local, no cost"), LangSmith link only for an `https://` `trace_url` when enabled.
+- **Routing**: History API with two routes (`/`, `/runs/<id>`); nginx already serves index.html.
+- **Tests**: Vitest 32 cases (`src/**/*.test.ts(x)`): review table edit, add and remove, gate
+  colours, override, the three 409 shapes, submission-id reuse and a new id per click, reject
+  without edits, escaped hostile text, retry-delivery, SSE parser and reconnect after a dropped
+  connection and after a 502, money rounding, run page dropping a late older answer and retrying
+  a failed load after the terminal event. Playwright (`frontend/e2e/`, one worker): golden
+  path (sample, `vector`, edit one hour value inside its library band, approve, exact task refs
+  and per-target counts on the filtered `/mock/` page, terminal event in the timeline, no
+  console errors, no horizontal overflow at 390 px), `empty_draft` repaired and approved, a
+  blocked draft rejected. The in-band hour value comes from the API: a `hours_out_of_range`
+  run's advisory detail names the band, then that run is rejected.
+- **CI**: `.github/workflows/e2e.yml` (every push and pull request, like `ci.yml`, plus manual) builds the stack
+  with `--build`, runs Playwright and uploads videos, screenshots and the report as the
+  `playwright-results` artifact; the CI frontend job runs `npm run gen:api:check`.
+- **Dependencies**: `npm audit fix` updated `cross-spawn` and `minimatch` (dev only, both flagged
+  before P7); `npm audit` reports 0.
+
+Obligations P7 leaves for later phases
+
+- **P8**: the browser test that restarts the api mid-run (the reader already reconnects; Vitest
+  covers it in isolation). The run page refetches the run on every event, a few dozen small
+  requests per run; with a stream cap or LISTEN/NOTIFY in P8 this stays fine.
+- **P8/P9**: the warm-run timing. On the development machine (Docker VM with 1.4 GiB RAM, shared
+  with other stacks) a mock run took 9-16 s to `awaiting_review`, and under memory pressure even
+  exceeded the 30 s mock budget, so the local E2E runs used a 120 s budget from a scratch compose
+  override (`RUN_DEADLINE_MOCK_S`, not committed). CI runners have more memory; re-measure there.
+- **P11**: the README screenshot `docs/images/golden-path.png` comes from the golden path
+  (`E2E_SCREENSHOT_DIR`); the GIF is cut from the Playwright video artifact.
+- The compose images have fixed names (`proposal-agent/*:local`), so building another compose
+  project (`-p`) retags them; the volume and network stay per project.
+
 ## P6 - API runtime (2026-12-16)
 
 What landed

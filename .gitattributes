@@ -4,3 +4,5 @@
 scripts/hooks/* text eol=lf
 data/** text eol=lf
 eval/** text eol=lf
+frontend/openapi.json text eol=lf
+frontend/src/api/generated/** text eol=lf

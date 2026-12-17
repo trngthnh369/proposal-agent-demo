@@ -36,6 +36,9 @@ class MetaView(ApiModel):
     corpus_version: str
     app_version: str
     langsmith_enabled: bool
+    # The brief length limits POST /api/runs enforces, so the UI shows the same numbers.
+    brief_min_chars: int
+    brief_max_chars: int
 
 
 class RunCreate(ApiModel):

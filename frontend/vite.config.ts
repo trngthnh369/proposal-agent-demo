@@ -14,5 +14,8 @@ export default defineConfig({
     environment: "jsdom",
     globals: true,
     setupFiles: ["./src/test-setup.ts"],
+    // Playwright specs live in e2e/ and run against a compose stack, not in Vitest.
+    include: ["src/**/*.test.{ts,tsx}"],
+    testTimeout: 20_000,
   },
 });
