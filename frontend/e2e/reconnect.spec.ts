@@ -1,12 +1,13 @@
 import { execFileSync } from "node:child_process";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { expect, test } from "@playwright/test";
 
 import { firstSample, startRun, watchConsole } from "./helpers";
 
 const ENABLED = process.env.E2E_HARDENING === "1";
-const REPO_ROOT = path.resolve(__dirname, "..", "..");
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const PROJECT = process.env.HARDENING_PROJECT ?? "proposal-agent-hardening";
 const WEB_PORT = process.env.HARDENING_WEB_PORT ?? "18080";
 
@@ -73,11 +74,7 @@ test.describe("api restart reconnect (hardening)", () => {
       "import urllib.request; req=urllib.request.Request('http://127.0.0.1:8000/_test/pause?point=before_node:draft', method='POST'); assert urllib.request.urlopen(req, timeout=5).status==204",
     );
 
-    await page.goto("/");
-    await page.getByLabel(sample.title, { exact: false }).click().catch(async () => {
-      await page.getByRole("button", { name: sample.title }).click();
-    });
-    await page.getByRole("button", { name: "Draft proposal" }).click();
+    await startRun(page, sample);
     await expect(page).toHaveURL(/\/runs\/[0-9a-f-]+$/);
     await expect(page.getByTestId("timeline")).toBeVisible();
 
@@ -90,8 +87,7 @@ test.describe("api restart reconnect (hardening)", () => {
     await expect(page.getByTestId("run-status")).toHaveText("Completed", { timeout: 60_000 });
     await expect(page.getByTestId("timeline").locator("li").last()).toHaveText("Completed");
 
-    // Clean up helper import reference only if unused; ignore expected 502 console errors during restart.
-    void startRun;
+    // Ignore expected 502/network console errors while the api container restarts.
     const unexpected = consoleErrors.filter(
       (msg) => !/502|503|504|Failed to fetch|NetworkError|ERR_CONNECTION/i.test(msg),
     );

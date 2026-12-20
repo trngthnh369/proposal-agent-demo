@@ -53,15 +53,21 @@ def _compose(
     if env:
         merged_env.update(env)
     cmd = ["docker", "compose", "-p", PROJECT, *COMPOSE_FILES, *args]
-    return subprocess.run(  # noqa: S603 - fixed docker compose CLI args
+    res = subprocess.run(  # noqa: S603 - fixed docker compose CLI args
         cmd,
         cwd=REPO_ROOT,
         env=merged_env,
         capture_output=True,
         text=True,
-        check=check,
+        check=False,
         timeout=timeout,
     )
+    if check and res.returncode != 0:
+        raise AssertionError(
+            f"command failed ({res.returncode}): {' '.join(cmd)}\n"
+            f"stdout:\n{res.stdout}\nstderr:\n{res.stderr}"
+        )
+    return res
 
 
 def _kill_api() -> None:
@@ -157,7 +163,10 @@ def _psql(sql: str, params: dict[str, str] | None = None) -> str:
         "exec",
         "-T",
         "db",
-        "psql",
+        "sh",
+        "-c",
+        'PGPASSWORD="$POSTGRES_PASSWORD" exec psql "$@"',
+        "_",
         "-U",
         "postgres",
         "-d",
@@ -318,6 +327,17 @@ def stack() -> Generator[None]:
         yield
     finally:
         _compose("down", "-v", check=False, timeout=120)
+
+
+@pytest.fixture(autouse=True)
+def reset_pause_hook() -> Generator[None]:
+    try:
+        yield
+    finally:
+        try:
+            _disarm_pause()
+        except Exception:  # noqa: S110 - best-effort cleanup if api was killed mid-test
+            pass
 
 
 def test_proxy_never_exposes_test_hooks_or_mock_fault_switch() -> None:

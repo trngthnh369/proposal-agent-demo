@@ -34,15 +34,21 @@ def _run(
     check: bool = True,
     timeout: float = 300,
 ) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(  # noqa: S603 - fixed CLI invocations
+    res = subprocess.run(  # noqa: S603 - fixed CLI invocations
         cmd,
         cwd=cwd,
         env=env or dict(os.environ),
         capture_output=True,
         text=True,
-        check=check,
+        check=False,
         timeout=timeout,
     )
+    if check and res.returncode != 0:
+        raise RuntimeError(
+            f"command failed ({res.returncode}): {' '.join(cmd)}\n"
+            f"stdout:\n{res.stdout}\nstderr:\n{res.stderr}"
+        )
+    return res
 
 
 def _compose(
@@ -159,13 +165,9 @@ def main() -> None:
             "exec",
             "-T",
             "db",
-            "pg_dump",
-            "-U",
-            "postgres",
-            "-d",
-            "proposal_agent",
-            "--clean",
-            "--if-exists",
+            "sh",
+            "-c",
+            'PGPASSWORD="$POSTGRES_PASSWORD" exec pg_dump -U postgres -d proposal_agent --clean --if-exists',
             timeout=120,
         )
         dump_path.write_text(dump.stdout, encoding="utf-8")
@@ -186,6 +188,42 @@ def main() -> None:
 
         print("Testing pg_dump restore into a fresh stack...")
         _compose(RESTORE_PROJECT, RESTORE_PORT, REPO_ROOT, "up", "-d", "--wait", "--wait-timeout", "120", "db")
+        # Ensure cluster-level role `mock_svc` exists before restoring a dump whose alembic_version is at head.
+        role_sql = (
+            "DO $r$ BEGIN "
+            "IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'mock_svc') THEN "
+            "CREATE ROLE mock_svc LOGIN; "
+            "END IF; "
+            "END $r$; "
+            "ALTER ROLE mock_svc WITH PASSWORD :'mock_pw';"
+        )
+        role_proc = subprocess.run(  # noqa: S603 - fixed docker compose CLI args
+            [
+                "docker",
+                "compose",
+                "-p",
+                RESTORE_PROJECT,
+                "exec",
+                "-T",
+                "db",
+                "sh",
+                "-c",
+                'PGPASSWORD="$POSTGRES_PASSWORD" exec psql -U postgres -d proposal_agent '
+                '-v ON_ERROR_STOP=1 -v mock_pw="$MOCK_DB_PASSWORD"',
+            ],
+            cwd=REPO_ROOT,
+            env={**os.environ, "WEB_PORT": RESTORE_PORT},
+            input=role_sql,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+        if role_proc.returncode != 0:
+            raise RuntimeError(
+                f"failed to ensure mock_svc role ({role_proc.returncode})\n"
+                f"stdout:\n{role_proc.stdout}\nstderr:\n{role_proc.stderr}"
+            )
         restore_proc = subprocess.run(  # noqa: S603 - fixed docker compose CLI args
             [
                 "docker",
@@ -195,23 +233,23 @@ def main() -> None:
                 "exec",
                 "-T",
                 "db",
-                "psql",
-                "-U",
-                "postgres",
-                "-d",
-                "proposal_agent",
-                "-v",
-                "ON_ERROR_STOP=1",
+                "sh",
+                "-c",
+                'PGPASSWORD="$POSTGRES_PASSWORD" exec psql -U postgres -d proposal_agent -v ON_ERROR_STOP=1',
             ],
             cwd=REPO_ROOT,
             env={**os.environ, "WEB_PORT": RESTORE_PORT},
             input=dump_path.read_text(encoding="utf-8"),
             capture_output=True,
             text=True,
-            check=True,
+            check=False,
             timeout=120,
         )
-        assert restore_proc.returncode == 0
+        if restore_proc.returncode != 0:
+            raise RuntimeError(
+                f"pg_dump restore failed ({restore_proc.returncode})\n"
+                f"stdout:\n{restore_proc.stdout}\nstderr:\n{restore_proc.stderr}"
+            )
         _compose(RESTORE_PROJECT, RESTORE_PORT, REPO_ROOT, "up", "-d", "--no-build", "--wait", "--wait-timeout", "300")
         _wait_healthz(restore_url)
         assert _wait_status(restore_url, completed_id, {"completed"})["status"] == "completed"

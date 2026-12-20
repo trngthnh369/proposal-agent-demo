@@ -62,17 +62,27 @@ The automated P7-baseline upgrade check lives in `scripts/verify-volume-upgrade.
 
 ### Backup and restore (rollback path)
 
-Take a logical backup before upgrading:
+Take a logical backup before upgrading (`scram-sha-256` requires `PGPASSWORD`):
 
 ```sh
-docker compose exec -T db pg_dump -U postgres -d proposal_agent --clean --if-exists > backup.sql
+docker compose exec -T db sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" exec pg_dump -U postgres -d proposal_agent --clean --if-exists' > backup.sql
 ```
 
-Restore into a clean database container:
+Restore into a clean database container (ensure the cluster-level `mock_svc` role exists first
+because `pg_dump` does not include cluster roles and the restored `alembic_version` is already
+at head):
 
 ```sh
 docker compose up -d --wait db
-docker compose exec -T db psql -U postgres -d proposal_agent -v ON_ERROR_STOP=1 < backup.sql
+docker compose exec -T db sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" exec psql -U postgres -d proposal_agent -v ON_ERROR_STOP=1 -v mock_pw="$MOCK_DB_PASSWORD"' <<'SQL'
+DO $r$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'mock_svc') THEN
+    CREATE ROLE mock_svc LOGIN;
+  END IF;
+END $r$;
+ALTER ROLE mock_svc WITH PASSWORD :'mock_pw';
+SQL
+docker compose exec -T db sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" exec psql -U postgres -d proposal_agent -v ON_ERROR_STOP=1' < backup.sql
 docker compose up -d --no-build --wait
 ```
 
