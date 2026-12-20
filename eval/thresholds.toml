@@ -1,0 +1,18 @@
+# Explicit pass/fail thresholds enforced by `python -m proposal_agent.cli.eval` in CI (P9).
+
+[clean]
+min_outcome_match = 0.90
+min_schema_valid_first_attempt = 0.90
+min_schema_valid_after_retries = 1.00
+min_blocking_gate_pass = 1.00
+min_retrieval_hit_rate = 0.75
+min_capability_coverage = 0.90
+min_retrieval_mode_match = 0.70
+max_timeouts = 0
+
+[fault]
+min_outcome_match = 1.00
+min_schema_valid_after_retries = 0.75
+min_retrieval_hit_rate = 0.75
+min_retrieval_mode_match = 0.75
+max_timeouts = 0

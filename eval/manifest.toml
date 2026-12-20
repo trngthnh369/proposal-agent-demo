@@ -1,0 +1,161 @@
+# Eval manifest (P9). Expectations are authored independently from the mock composer.
+# `relevant_library_ids` may be empty when `expected_retrieval_mode` is `catalog_baseline`.
+# `fault` cases run in mock mode only; live mode records them as `not_applicable`.
+
+[[cases]]
+id = "eval-01"
+category = "clean"
+brief = "briefs/eval-01.json"
+expected_outcome = "reaches_review"
+expected_retrieval_mode = "vector"
+deadline_s = 60
+required_capabilities = ["platform_setup", "data_migration", "erp_integration", "seo_migration"]
+relevant_library_ids = ["L014", "L010", "L020", "L011", "L024"]
+expected_blocking_reasons = []
+
+[[cases]]
+id = "eval-02"
+category = "clean"
+brief = "briefs/eval-02.json"
+expected_outcome = "reaches_review"
+expected_retrieval_mode = "vector"
+deadline_s = 60
+required_capabilities = ["platform_setup", "data_migration", "theme_build"]
+relevant_library_ids = ["L008", "L023", "L022", "L005", "L012"]
+expected_blocking_reasons = []
+
+[[cases]]
+id = "eval-03"
+category = "clean"
+brief = "briefs/eval-03.json"
+expected_outcome = "reaches_review"
+expected_retrieval_mode = "vector"
+deadline_s = 60
+required_capabilities = ["platform_setup", "data_migration", "payment_integration"]
+relevant_library_ids = ["L003", "L007", "L018", "L019", "L017"]
+expected_blocking_reasons = []
+
+[[cases]]
+id = "eval-04"
+category = "clean"
+brief = "briefs/eval-04.json"
+expected_outcome = "blocked_at_review"
+expected_retrieval_mode = "catalog_baseline"
+deadline_s = 60
+required_capabilities = []
+relevant_library_ids = []
+expected_blocking_reasons = ["has_scope_items"]
+
+[[cases]]
+id = "eval-05"
+category = "clean"
+brief = "briefs/eval-05.json"
+expected_outcome = "reaches_review"
+expected_retrieval_mode = "vector"
+deadline_s = 60
+required_capabilities = ["platform_setup"]
+relevant_library_ids = ["L002", "L003", "L007", "L009", "L011", "L018", "L019", "L024"]
+expected_blocking_reasons = []
+
+[[cases]]
+id = "eval-06"
+category = "clean"
+brief = "briefs/eval-06.json"
+expected_outcome = "reaches_review"
+expected_retrieval_mode = "vector"
+deadline_s = 60
+required_capabilities = ["platform_setup", "data_migration", "erp_integration"]
+relevant_library_ids = ["L009", "L007", "L002", "L003", "L018", "L024"]
+expected_blocking_reasons = []
+
+[[cases]]
+id = "eval-07"
+category = "clean"
+brief = "briefs/eval-07.json"
+expected_outcome = "reaches_review"
+expected_retrieval_mode = "vector"
+deadline_s = 60
+required_capabilities = ["platform_setup", "data_migration", "pim_integration", "shipping_integration", "seo_migration"]
+relevant_library_ids = ["L001", "L005", "L008", "L012", "L016", "L017", "L021"]
+expected_blocking_reasons = []
+
+[[cases]]
+id = "eval-08"
+category = "clean"
+brief = "briefs/eval-08.json"
+expected_outcome = "reaches_review"
+expected_retrieval_mode = "vector"
+deadline_s = 60
+required_capabilities = ["theme_build", "crm_integration"]
+relevant_library_ids = ["L025", "L003", "L009", "L018", "L024"]
+expected_blocking_reasons = []
+
+[[cases]]
+id = "eval-09"
+category = "clean"
+brief = "briefs/eval-09.json"
+expected_outcome = "reaches_review"
+expected_retrieval_mode = "vector"
+deadline_s = 60
+required_capabilities = ["platform_setup", "data_migration", "erp_integration", "pim_integration", "payment_integration", "seo_migration"]
+relevant_library_ids = ["L004", "L022", "L010", "L014", "L015", "L020"]
+expected_blocking_reasons = []
+
+[[cases]]
+id = "eval-10"
+category = "clean"
+brief = "briefs/eval-10.json"
+expected_outcome = "reaches_review"
+expected_retrieval_mode = "vector"
+deadline_s = 60
+required_capabilities = ["platform_setup", "data_migration"]
+relevant_library_ids = ["L007", "L002", "L003", "L011", "L018", "L019", "L024"]
+expected_blocking_reasons = []
+
+[[cases]]
+id = "fault-invalid-json-first"
+category = "fault"
+brief = "briefs/eval-01.json"
+fault = "invalid_json_first"
+expected_outcome = "reaches_review"
+expected_retrieval_mode = "vector"
+deadline_s = 60
+required_capabilities = ["platform_setup", "data_migration", "erp_integration", "seo_migration"]
+relevant_library_ids = ["L014", "L010", "L020", "L011", "L024"]
+expected_blocking_reasons = []
+
+[[cases]]
+id = "fault-invalid-json-always"
+category = "fault"
+brief = "briefs/eval-01.json"
+fault = "invalid_json_always"
+expected_outcome = "failed"
+expected_retrieval_mode = "vector"
+deadline_s = 60
+required_capabilities = []
+relevant_library_ids = ["L014", "L010", "L020", "L011", "L024"]
+expected_blocking_reasons = []
+
+[[cases]]
+id = "fault-hours-out-of-range"
+category = "fault"
+brief = "briefs/eval-01.json"
+fault = "hours_out_of_range"
+expected_outcome = "reaches_review"
+expected_retrieval_mode = "vector"
+deadline_s = 60
+required_capabilities = ["platform_setup", "data_migration", "erp_integration", "seo_migration"]
+relevant_library_ids = ["L014", "L010", "L020", "L011", "L024"]
+expected_blocking_reasons = []
+
+[[cases]]
+id = "fault-empty-draft"
+category = "fault"
+brief = "briefs/eval-01.json"
+fault = "empty_draft"
+expected_outcome = "blocked_at_review"
+expected_retrieval_mode = "vector"
+deadline_s = 60
+required_capabilities = []
+relevant_library_ids = ["L014", "L010", "L020", "L011", "L024"]
+expected_blocking_reasons = ["has_scope_items"]

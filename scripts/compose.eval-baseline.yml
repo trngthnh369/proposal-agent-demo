@@ -1,0 +1,6 @@
+# Test-only override used in CI to prove eval retrieval metrics fail under catalog_baseline.
+services:
+  api:
+    environment:
+      TESTING_ENABLED: "1"
+      RETRIEVAL_FORCE_MODE: "catalog_baseline"

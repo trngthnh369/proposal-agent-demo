@@ -3,6 +3,34 @@
 Append-only running log of what each phase left in place, decisions taken and anything the
 next phase has to watch out for. One section per phase; latest first.
 
+## P9 - Eval (2026-12-20)
+
+What landed
+
+- **Manifest and thresholds** (`eval/manifest.toml`, `eval/thresholds.toml`,
+  `eval/thresholds.failing.toml`): 10 frozen `clean` cases (`eval-01`..`eval-10`) plus 4
+  mock-only `fault` cases (`invalid_json_first`, `invalid_json_always`, `hours_out_of_range`,
+  `empty_draft`) with independently authored expectations (outcome, retrieval mode, deadline,
+  required capabilities, relevant library ids, expected blocking gates).
+- **HTTP eval runner** (`backend/proposal_agent/cli/eval.py`): drives runs through the HTTP API
+  only (CC1 single executor), separates clean and fault tables, prints `observed/eligible, planned`
+  denominators for every metric, tracks timeouts separately from mean/p95 latency, reports unknown
+  LLM costs as `unknown` (never `0`), marks fault cases `not_applicable` in live mode, records
+  provider/model/embedding/corpus/app metadata, and writes `<timestamp>-<mode>.{json,md}`.
+- **Anti-tautology override and CI** (`scripts/compose.eval-baseline.yml`,
+  `.github/workflows/eval.yml`): runs the mock eval with `--build`, uploads `eval-report`, asserts
+  `eval/thresholds.failing.toml` exits non-zero, and asserts `RETRIEVAL_FORCE_MODE=catalog_baseline`
+  exits non-zero on retrieval expectations.
+- **Docs and unit tests** (`eval/README.md`, `backend/tests/unit/test_eval_metrics.py`): documents
+  usage, denominators, and report comparison; covers manifest validation, metric math, timeouts,
+  unknown cost, live-mode fault handling, and threshold failure exit codes.
+
+Obligations for later phases
+
+- **P10**: run one live eval per live-verified provider and commit the scrubbed report in
+  `eval/reports/`.
+- **Owner session**: add `.claude/skills/run-eval` after P9 (workers do not own `.claude/`).
+
 ## P8 - Hardening (2026-12-20)
 
 What landed

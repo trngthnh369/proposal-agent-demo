@@ -1,0 +1,61 @@
+name: eval
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: eval-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  eval-mock:
+    name: mock eval and threshold gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - name: sync backend deps
+        working-directory: backend
+        run: uv sync --locked
+      - name: start stack (mock mode, no .env)
+        run: |
+          test ! -e .env
+          APP_GIT_SHA=$(git rev-parse --short HEAD) docker compose up --build --wait --wait-timeout 300
+      - name: run mock eval and enforce thresholds
+        run: uv run --project backend python -m proposal_agent.cli.eval --output-dir eval/reports
+      - name: upload eval report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: eval-report
+          path: eval/reports/
+          retention-days: 14
+          if-no-files-found: warn
+      - name: verify failing threshold fixture exits non-zero
+        run: |
+          latest=$(ls -1t eval/reports/*.json | head -n 1)
+          if uv run --project backend python -m proposal_agent.cli.eval --check-report "$latest" --thresholds eval/thresholds.failing.toml; then
+            echo "ERROR: failing threshold fixture unexpectedly passed" >&2
+            exit 1
+          fi
+          echo "ok: failing threshold fixture rejected report"
+      - name: verify catalog_baseline fails retrieval expectations
+        run: |
+          docker compose -f docker-compose.yml -f scripts/compose.eval-baseline.yml up -d --no-build --force-recreate --wait --wait-timeout 180 api
+          if uv run --project backend python -m proposal_agent.cli.eval --output-dir /tmp/eval-baseline; then
+            echo "ERROR: catalog_baseline unexpectedly passed eval thresholds" >&2
+            exit 1
+          fi
+          echo "ok: catalog_baseline failed retrieval expectations"
+      - name: logs on failure
+        if: failure()
+        run: docker compose logs --tail 200
+      - name: tear down
+        if: always()
+        run: docker compose down -v

@@ -1,0 +1,8 @@
+# Deliberately failing regression fixture used to prove the CI eval gate exits non-zero.
+# `invalid_json_first` and `invalid_json_always` intentionally fail attempt 1 (observed 0.50).
+
+[clean]
+min_outcome_match = 0.90
+
+[fault]
+min_schema_valid_first_attempt = 0.99
