@@ -18,17 +18,18 @@ concurrency:
 jobs:
   pull-quickstart:
     name: anonymous pull acceptance (${{ matrix.platform }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        platform: [linux/amd64, linux/arm64]
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-latest
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: enable QEMU for arm64
-        if: matrix.platform == 'linux/arm64'
-        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - name: verify clean image store and no .env
         run: |
           test ! -e .env
@@ -49,8 +50,8 @@ jobs:
           docker compose up --no-build --wait --wait-timeout 180
           elapsed=$(($(date +%s) - start_ts))
           echo "cold start (${PLATFORM}, fresh volume, pulled images): ${elapsed}s"
-          if [ "$PLATFORM" = "linux/amd64" ] && [ "$elapsed" -gt 90 ]; then
-            echo "ERROR: amd64 cold start exceeded 90s budget (${elapsed}s)" >&2
+          if [ "$elapsed" -gt 90 ]; then
+            echo "ERROR: ${PLATFORM} cold start exceeded 90s budget (${elapsed}s)" >&2
             exit 1
           fi
       - name: run quick-start acceptance flow (sample -> vector -> edit -> approve -> mock records)
@@ -104,9 +105,10 @@ jobs:
           for item in proposal["line_items"]:
               copy = dict(item)
               if item["id"] == line["id"]:
-                  copy["hours"] = str(item["hours"])
+                  copy["description"] = f"{item['description']} (verified)"
               edited_items.append(copy)
           edits = {
+              "summary": proposal["summary"],
               "scope_items": proposal["scope_items"],
               "line_items": edited_items,
               "assumptions": proposal["assumptions"],
