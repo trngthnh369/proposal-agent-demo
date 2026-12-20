@@ -23,6 +23,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
@@ -45,7 +46,7 @@ from proposal_agent.domain.candidate import (
 from proposal_agent.domain.catalog import capabilities_for_proposal
 from proposal_agent.domain.gates import GateContext, advisory_flags, blocking_failures, run_gates
 from proposal_agent.domain.intake_rules import extract_intake
-from proposal_agent.domain.llm_dto import parse_llm_proposal
+from proposal_agent.domain.llm_dto import IntakeDto, parse_llm_intake, parse_llm_proposal
 from proposal_agent.domain.schemas import (
     Category,
     Fault,
@@ -85,10 +86,14 @@ from proposal_agent.integrations.delivery import (
     idempotency_key,
 )
 from proposal_agent.llm.ledger import LedgerScope, ledger_scope
-from proposal_agent.llm.provider import StopReason
+from proposal_agent.llm.prompts import build_intake_messages
+from proposal_agent.llm.provider import CallContext, LLMProvider, ProviderError, StopReason
 from proposal_agent.retrieval import Retriever
 from proposal_agent.runs import transitions
 from proposal_agent.runs.transitions import EventType
+
+logger = logging.getLogger(__name__)
+LIVE_INTAKE_MAX_TOKENS = 1024
 
 DECISION_APPROVE = "approve"
 DECISION_REJECT = "reject"
@@ -114,6 +119,8 @@ class GraphDeps:
     delivery: DeliveryClient
     barrier: NodeBarrier | None = None
     pause: TestPauseController | None = None
+    # Live mode sets a ledgered provider for structured intake with rules fallback (P10).
+    intake_provider: LLMProvider | None = None
 
 
 def build_graph(
@@ -203,8 +210,29 @@ class _Nodes:
             await transitions.append_event(conn, state["run_id"], event, payload)
 
     async def intake(self, state: RunState) -> dict[str, Any]:
-        # Mock and the current live path use the keyword rules; P10 adds LLM extraction.
-        return {"intake": extract_intake(state["brief"]).model_dump(mode="json")}
+        brief = state["brief"]
+        provider = self._deps.intake_provider
+        if provider is None:
+            return {"intake": extract_intake(brief).model_dump(mode="json")}
+        ctx = CallContext(node=NODE_INTAKE, run_id=state["run_id"])
+        try:
+            result = await provider.generate_structured(
+                IntakeDto,
+                build_intake_messages(brief),
+                LIVE_INTAKE_MAX_TOKENS,
+                ctx,
+            )
+            if result.stop_reason is not StopReason.END_TURN:
+                raise ValueError(f"intake stopped with {result.stop_reason.value}")
+            parsed = parse_llm_intake(result.raw_text)
+        except (ProviderError, ValidationError, ValueError) as exc:
+            logger.warning(
+                "live intake failed for run %s (%s); falling back to rules",
+                state["run_id"],
+                type(exc).__name__,
+            )
+            return {"intake": extract_intake(brief).model_dump(mode="json")}
+        return {"intake": parsed.model_dump(mode="json")}
 
     async def retrieve(self, state: RunState) -> dict[str, Any]:
         intake = IntakeResult.model_validate(state["intake"])

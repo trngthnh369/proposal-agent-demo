@@ -153,7 +153,7 @@ async def get_run(run_id: str, runtime: RuntimeDep) -> Any:
         await conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         cur = await conn.execute(
             "SELECT status, current_version, retrieval_mode, delivery_attempt, failure_reason, "
-            "created_at, updated_at FROM runs WHERE id = %s",
+            "trace_url, created_at, updated_at FROM runs WHERE id = %s",
             (canonical,),
         )
         run = await cur.fetchone()
@@ -200,6 +200,10 @@ async def get_run(run_id: str, runtime: RuntimeDep) -> Any:
         key=lambda g: _ORDER[g.gate],
     )
     mode = run[2] or values.get("retrieval_mode")
+    raw_trace = run[5]
+    safe_trace = (
+        raw_trace if isinstance(raw_trace, str) and raw_trace.startswith("https://") else None
+    )
     view = RunView(
         run_id=canonical,
         status=run[0],
@@ -211,11 +215,10 @@ async def get_run(run_id: str, runtime: RuntimeDep) -> Any:
         attempts=[AttemptView(**dict(a)) for a in values.get("attempt_results", [])],
         task_refs=[TaskRefView(**t) for t in values.get("task_refs", [])],
         delivery_attempt=run[3],
-        # LangSmith export arrives with live mode (P10); there is no trace to link before.
-        trace_url=None,
+        trace_url=safe_trace,
         failure_reason=run[4],
-        created_at=run[5],
-        updated_at=run[6],
+        created_at=run[6],
+        updated_at=run[7],
     )
     return view
 

@@ -13,7 +13,15 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from proposal_agent.domain.schemas import Category, Proposal
+from proposal_agent.domain.schemas import (
+    Capability,
+    Category,
+    IntakeResult,
+    Integration,
+    OutOfScopeService,
+    Platform,
+    Proposal,
+)
 
 
 class _Dto(BaseModel):
@@ -73,3 +81,24 @@ def to_dto(proposal: Proposal) -> ProposalDto:
     if proposal.stated_totals is None:
         raise ValueError("a proposal sent as model output must state its totals")
     return ProposalDto.model_validate(proposal.model_dump(mode="json"))
+
+
+class IntakeDto(_Dto):
+    source_platform: Platform | None
+    target_platform: Platform | None
+    sku_count: int | None
+    integrations: list[Integration]
+    seo: bool
+    deadline: str | None
+    requested_capabilities: list[Capability]
+    out_of_scope_requests: list[OutOfScopeService]
+
+
+def to_intake(dto: IntakeDto) -> IntakeResult:
+    """Convert plain-typed intake DTO to domain IntakeResult."""
+    return IntakeResult.model_validate(dto.model_dump())
+
+
+def parse_llm_intake(raw_json: str) -> IntakeResult:
+    """Parse model intake JSON into a validated IntakeResult."""
+    return to_intake(IntakeDto.model_validate_json(raw_json))

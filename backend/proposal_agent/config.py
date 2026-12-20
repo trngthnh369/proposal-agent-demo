@@ -9,6 +9,7 @@ from __future__ import annotations
 from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -62,7 +63,9 @@ class Settings(BaseSettings):
     mock_db_password: SecretStr
 
     llm_provider: LlmProvider = LlmProvider.ANTHROPIC
+    llm_model_override: str | None = Field(default=None, validation_alias="LLM_MODEL")
     anthropic_model: str = "claude-sonnet-5-5"
+    anthropic_effort: Literal["low", "medium", "high"] = "low"
     openai_model: str = "gpt-6-luna"
 
     # P3 switched embeddings from OpenRouter to a local fastembed model (owner decision
@@ -77,6 +80,9 @@ class Settings(BaseSettings):
     openrouter_api_key: SecretStr | None = None
     langsmith_api_key: SecretStr | None = None
     langsmith_tracing: bool = False
+    langsmith_capture_text: bool = False
+    langsmith_endpoint: str = "https://api.smith.langchain.com"
+    langsmith_project: str = "proposal-agent-demo"
 
     # CC5 limits.
     brief_min_chars: int = Field(default=20, ge=1)
@@ -163,6 +169,8 @@ class Settings(BaseSettings):
 
     @property
     def llm_model(self) -> str:
+        if self.llm_model_override:
+            return self.llm_model_override
         if self.llm_provider is LlmProvider.ANTHROPIC:
             return self.anthropic_model
         return self.openai_model

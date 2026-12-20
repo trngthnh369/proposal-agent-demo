@@ -21,6 +21,10 @@ dependencies = [
     # P5 Jira/CRM delivery clients (retries, fixed base URL).
     "httpx>=0.28",
     "sse-starlette>=2.1",
+    # P10 live-mode providers (anthropic 2.x sends requests through httpx2, ADR-005).
+    "anthropic>=2.10.0",
+    "openai>=2.54.0",
+    "httpx2>=2.16",
 ]
 
 [dependency-groups]
@@ -71,4 +75,5 @@ pythonpath = ["tests"]
 markers = [
     "model: needs the pinned embedding model in MODEL_CACHE_DIR (tests/integration)",
     "hardening: compose-level kill, fault, and recovery suite (RUN_HARDENING=1)",
+    "live: makes real provider calls; skipped when keys or RUN_LIVE_TESTS are absent",
 ]

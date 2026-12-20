@@ -43,7 +43,7 @@ from alembic import command
 from proposal_agent.api.runtime import Runtime, RuntimeOverrides
 from proposal_agent.cli.pg_seed_backend import PostgresSeedBackend
 from proposal_agent.cli.seed import seed
-from proposal_agent.config import AppMode, Settings, get_settings
+from proposal_agent.config import AppMode, LlmProvider, Settings, get_settings
 from proposal_agent.domain.catalog import CatalogBaselineEstimates
 from proposal_agent.embeddings import Embedder, LocalEmbedder
 from proposal_agent.graph.barrier import barrier_from_settings
@@ -55,9 +55,12 @@ from proposal_agent.integrations.client import (
     delivery_target_ready,
     integration_http,
 )
+from proposal_agent.llm.anthropic_provider import AnthropicProvider
 from proposal_agent.llm.ledger import LedgeredEmbedder, LedgeredProvider, PgLedgerStore
 from proposal_agent.llm.mock_provider import MockProvider
+from proposal_agent.llm.openai_provider import OpenAIProvider
 from proposal_agent.llm.provider import LLMProvider
+from proposal_agent.obs.tracing import build_tracer
 from proposal_agent.retrieval import Retriever, RetrieverConfig
 from proposal_agent.retrieval.pg_store import PooledChunkStore
 from proposal_agent.runs.driver import RunDriver
@@ -128,6 +131,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         else:
             http = await stack.enter_async_context(integration_http(settings))
         ledger_store = PgLedgerStore(db_pool)
+        ledgered_provider = LedgeredProvider(provider, ledger_store)
         ledgered_embedder = LedgeredEmbedder(embedder, ledger_store)
         retriever_config = RetrieverConfig(
             min_cosine=settings.retrieval_min_cosine,
@@ -138,9 +142,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         pause = getattr(app.state, "test_pause", None)
         deps = GraphDeps(
             pool=db_pool,
-            drafter=NativeDrafter(
-                LedgeredProvider(provider, ledger_store), max_tokens=settings.llm_max_tokens
-            ),
+            drafter=NativeDrafter(ledgered_provider, max_tokens=settings.llm_max_tokens),
             retriever=Retriever(
                 embedder=ledgered_embedder,
                 chunk_store=PooledChunkStore(db_pool),
@@ -150,11 +152,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             delivery=build_delivery(settings, http),
             barrier=overrides.barrier or barrier_from_settings(settings),
             pause=pause,
+            intake_provider=ledgered_provider if settings.app_mode is AppMode.LIVE else None,
         )
         graph = build_graph(
             deps, checkpointer=checkpointer, testing_enabled=settings.testing_enabled
         )
-        driver = RunDriver(graph, db_pool, pause=pause)
+        tracer = build_tracer(settings)
+        driver = RunDriver(graph, db_pool, pause=pause, tracer=tracer)
 
         async def ready_probe(client: httpx.AsyncClient = http) -> bool:
             return await delivery_target_ready(client)
@@ -200,10 +204,21 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 def build_provider(settings: Settings) -> LLMProvider:
     if settings.app_mode is AppMode.MOCK:
         return MockProvider()
-    raise LiveModeUnavailable(
-        "APP_MODE=live needs the Anthropic/OpenAI adapters, which land in P10; "
-        "run in mock mode until then"
-    )
+    if settings.llm_provider is LlmProvider.ANTHROPIC:
+        key = settings.anthropic_api_key
+        if key is None or not key.get_secret_value():
+            raise LiveModeUnavailable("APP_MODE=live with LLM_PROVIDER=anthropic needs a key")
+        return AnthropicProvider(
+            api_key=key.get_secret_value(),
+            model=settings.llm_model,
+            effort=settings.anthropic_effort,
+        )
+    if settings.llm_provider is LlmProvider.OPENAI:
+        key = settings.openai_api_key
+        if key is None or not key.get_secret_value():
+            raise LiveModeUnavailable("APP_MODE=live with LLM_PROVIDER=openai needs a key")
+        return OpenAIProvider(api_key=key.get_secret_value(), model=settings.llm_model)
+    raise LiveModeUnavailable(f"unsupported LLM_PROVIDER: {settings.llm_provider}")
 
 
 async def _corpus_version(conn: psycopg.AsyncConnection) -> str:

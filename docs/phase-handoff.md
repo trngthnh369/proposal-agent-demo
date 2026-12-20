@@ -3,6 +3,46 @@
 Append-only running log of what each phase left in place, decisions taken and anything the
 next phase has to watch out for. One section per phase; latest first.
 
+## P10 - Live mode and LangSmith (2026-12-20, offline parts complete)
+
+Provider states
+
+| Provider | State | Default model | How to promote to `live-verified` |
+|---|---|---|---|
+| `anthropic` | `offline-only` | `claude-sonnet-5-5` | Set `ANTHROPIC_API_KEY` in `.env`, run `RUN_LIVE_TESTS=1 uv run pytest -m live tests/unit/test_live_providers_and_tracing.py`, close ADR-005 in `spikes/`, run `APP_MODE=live LLM_PROVIDER=anthropic` and `python -m proposal_agent.cli.eval` |
+| `openai` | `offline-only` | `gpt-6-luna` | Set `OPENAI_API_KEY` in `.env`, run `RUN_LIVE_TESTS=1 uv run pytest -m live tests/unit/test_live_providers_and_tracing.py`, close ADR-005 in `spikes/`, run `APP_MODE=live LLM_PROVIDER=openai` and `python -m proposal_agent.cli.eval` |
+
+What landed
+
+- **Dependencies** (`backend/pyproject.toml`, `backend/uv.lock`): added `anthropic>=2.10.0` (installed
+  `2.23.0`), `openai>=2.54.0` (installed `3.74.1`), and `httpx2>=2.16`. Both SDKs use
+  `httpx2.AsyncClient` for custom HTTP clients and mock transports.
+- **Live adapters** (`llm/anthropic_provider.py`, `llm/openai_provider.py`, `llm/provider.py`):
+  Anthropic uses `messages.create()` with `output_config.format` (via
+  `anthropic.transform_schema()`, avoiding SDK post-parser crashes on `refusal` / `max_tokens`),
+  `output_config.effort`, `extra_body.fallbacks="default"`, ephemeral prompt caching on the stable
+  system + catalog prefix, and cache token mapping. OpenAI uses `chat.completions.parse()` with strict JSON schema and
+  subtracts `prompt_tokens_details.cached_tokens` from `prompt_tokens` so cost is never
+  double-counted. Both translate SDK errors into typed `ProviderError` subclasses without leaking
+  keys or headers.
+- **Live intake** (`domain/llm_dto.py`, `llm/prompts.py`, `graph/build.py`): structured `IntakeDto`
+  extraction in live mode with automatic fallback to `extract_intake` rules on provider error,
+  validation error, or non-`end_turn` stop reason.
+- **Opt-in LangSmith tracing** (`obs/tracing.py`, `alembic/versions/0003_trace_url.py`,
+  `runs/driver.py`, `runs/transitions.py`, `api/routes.py`): active only when `APP_MODE=live`,
+  `LANGSMITH_TRACING=true`, and `LANGSMITH_API_KEY` is non-empty. Enforces a strict metadata
+  allowlist unless `LANGSMITH_CAPTURE_TEXT=true`, stores validated `https://` `trace_url` on `runs`,
+  and wraps every graph segment in `langsmith.tracing_context(enabled=False)` to block implicit
+  auto-instrumentation.
+- **Config and docs** (`config.py`, `.env.example`, `docs/decisions.md`): added `LLM_MODEL`,
+  `ANTHROPIC_EFFORT`, `LANGSMITH_CAPTURE_TEXT`, `LANGSMITH_PROJECT`, `LANGSMITH_ENDPOINT`.
+- **Tests** (`backend/tests/unit/test_live_providers_and_tracing.py`): offline wire-contract tests
+  for both SDKs, live intake fallback tests, LangSmith outbound-capture canary tests (success and
+  error paths), mock-mode no-egress test, and live-marked smoke tests skipped in CI.
+
+Note on live spend: zero live API calls were executed in this phase. ADR-005 live calls and live
+eval reports stay pending until the owner explicitly approves API spend.
+
 ## P9 - Eval (2026-12-20)
 
 What landed

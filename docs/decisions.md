@@ -48,7 +48,10 @@ Consequences, from spike 3:
 Status: Accepted (decided in the brainstorm, D3).
 
 Decision: every LLM and embedding call writes one row to a local `llm_calls` table (tokens, cost, latency, requested and response model).
-When `LANGSMITH_API_KEY` is set, graph runs and SDK clients are also traced to LangSmith.
+When `APP_MODE=live`, `LANGSMITH_TRACING=true`, and `LANGSMITH_API_KEY` are all set, `obs/tracing.py` exports a sanitized trace summary to LangSmith (with `https://` `trace_url` stored in `runs.trace_url`, migration `0003_trace_url`).
+By default (`LANGSMITH_CAPTURE_TEXT=false`), only allowlisted metadata is exported (run id, mode, provider, model, node names, timings, token counts, cost, status, error type); brief and proposal text are sent only when `LANGSMITH_CAPTURE_TEXT=true`.
+Every graph segment runs inside `langsmith.tracing_context(enabled=False)` so LangGraph's bundled client never auto-exports outside this allowlist.
+To turn tracing off, leave `LANGSMITH_TRACING` unset or set `LANGSMITH_TRACING=false`.
 
 Why: the demo must start with one `docker compose up` and run free with no keys.
 A self-hosted Langfuse v3 needs about six more services (web, worker, Postgres, Redis, ClickHouse, object storage).

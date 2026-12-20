@@ -49,7 +49,7 @@ def test_upgrade_creates_the_schema_and_is_a_no_op_when_repeated(scratch_db: Scr
         version = conn.execute("SELECT version_num FROM alembic_version").fetchall()
     assert APP_TABLES <= tables
     assert dims == (16,)  # the column follows the dimension handed over by the startup
-    assert version == [("0002_mock_records",)]
+    assert version == [("0003_trace_url",)]
 
 
 def test_role_creation_is_idempotent_across_two_bootstraps_on_one_cluster(

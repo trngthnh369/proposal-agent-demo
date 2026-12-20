@@ -42,6 +42,26 @@ class StopReason(StrEnum):
     REFUSAL = "refusal"
 
 
+class ProviderError(RuntimeError):
+    """Typed error chain for live LLM adapters (never includes keys or raw headers)."""
+
+
+class ProviderAuthError(ProviderError):
+    """Authentication or authorization failed at the provider."""
+
+
+class ProviderRateLimitError(ProviderError):
+    """Provider returned HTTP 429 rate limiting."""
+
+
+class ProviderUnavailableError(ProviderError):
+    """Provider connection failure, timeout, or 5xx error."""
+
+
+class ProviderRequestError(ProviderError):
+    """Non-retryable 4xx request error from the provider."""
+
+
 @dataclass(frozen=True)
 class Usage:
     """Token usage of one call, attributed to the model that actually answered."""

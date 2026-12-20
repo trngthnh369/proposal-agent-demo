@@ -298,6 +298,13 @@ async def begin_delivery(
     return proposal_id
 
 
+async def set_trace_url(conn: AsyncConnection, run_id: str, trace_url: str) -> None:
+    """Persist the optional LangSmith trace URL (P10, CC5: https URLs only)."""
+    if not trace_url.startswith("https://"):
+        raise ValueError("trace_url must use https://")
+    await conn.execute("UPDATE runs SET trace_url = %s WHERE id = %s", (trace_url, run_id))
+
+
 async def finish(
     conn: AsyncConnection,
     run_id: str,

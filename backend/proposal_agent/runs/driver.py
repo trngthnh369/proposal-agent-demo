@@ -58,6 +58,7 @@ from proposal_agent.graph.state import (
     RunState,
 )
 from proposal_agent.integrations.delivery import DeliveryError
+from proposal_agent.obs.tracing import LangSmithTracer, TraceRecord, disable_implicit_tracing
 from proposal_agent.runs import transitions
 from proposal_agent.runs.transitions import Outcome, RunStatus, StaleDeliveryAttempt
 
@@ -137,10 +138,12 @@ class RunDriver:
         pool: AsyncConnectionPool[AsyncConnection],
         *,
         pause: TestPauseController | None = None,
+        tracer: LangSmithTracer | None = None,
     ) -> None:
         self._graph = graph
         self._pool = pool
         self._pause = pause
+        self._tracer = tracer
 
     @property
     def graph(self) -> CompiledStateGraph[RunState, None, RunState, RunState]:
@@ -210,9 +213,11 @@ class RunDriver:
         reason: str | None = None
         try:
             async with asyncio.timeout(budget_s) as budget:
-                await self._graph.ainvoke(
-                    graph_input, thread_config(run_id), durability=GRAPH_DURABILITY
-                )
+                # CC5: never allow LangGraph's bundled langsmith client to auto-export traces.
+                with disable_implicit_tracing():
+                    await self._graph.ainvoke(
+                        graph_input, thread_config(run_id), durability=GRAPH_DURABILITY
+                    )
         except TimeoutError:
             if budget.expired():
                 logger.warning("run %s exceeded its execution budget", run_id)
@@ -232,13 +237,70 @@ class RunDriver:
         if reason is None:
             if self._pause is not None:
                 await self._pause.wait_if(PausePoint.BEFORE_PROJECT, run_id)
-            return await self.project(run_id, delivery_attempt=delivery_attempt)
+            outcome = await self.project(run_id, delivery_attempt=delivery_attempt)
+            await self._maybe_export_trace(run_id, status=outcome.value if outcome else "unknown")
+            return outcome
+        await self._maybe_export_trace(run_id, status="error", error_type=reason)
         try:
             return await self.finish_error(run_id, reason, delivery_attempt)
         except TRANSIENT_DB_ERRORS as exc:
             # Keep the reason for the executor's settle retry instead of losing it to the
             # database error that interrupted the write.
             raise UnwrittenOutcome(reason) from exc
+
+    async def _maybe_export_trace(
+        self, run_id: str, *, status: str, error_type: str | None = None
+    ) -> None:
+        if self._tracer is None:
+            return
+        try:
+            snapshot = await self._graph.aget_state(thread_config(run_id))
+            values = cast(RunState, snapshot.values) if snapshot.created_at is not None else {}
+            async with self._pool.connection() as conn:
+                cur = await conn.execute(
+                    "SELECT provider, requested_model, node, latency_ms, input_tokens, "
+                    "output_tokens, cache_tokens, cost_usd FROM llm_calls "
+                    "WHERE run_id = %s AND kind <> 'embedding' ORDER BY created_at",
+                    (run_id,),
+                )
+                rows = list(await cur.fetchall())
+            providers = sorted({str(r[0]) for r in rows if r[0]})
+            models = sorted({str(r[1]) for r in rows if r[1]})
+            nodes = tuple(dict.fromkeys(str(r[2]) for r in rows if r[2]))
+            timings: dict[str, int] = {}
+            in_tok = out_tok = cache_tok = 0
+            cost_sum = 0.0
+            cost_unknown = False
+            for row in rows:
+                node_name = str(row[2])
+                timings[node_name] = timings.get(node_name, 0) + int(row[3] or 0)
+                in_tok += int(row[4] or 0)
+                out_tok += int(row[5] or 0)
+                cache_tok += int(row[6] or 0)
+                if row[7] is None:
+                    cost_unknown = True
+                else:
+                    cost_sum += float(row[7])
+            record = TraceRecord(
+                run_id=run_id,
+                mode="live",
+                provider=providers[0] if providers else "unknown",
+                model=models[0] if models else "unknown",
+                node_names=nodes,
+                timings_ms=timings,
+                token_counts={"input": in_tok, "output": out_tok, "cache": cache_tok},
+                cost_usd=None if (cost_unknown or not rows) else round(cost_sum, 6),
+                status=status,
+                error_type=error_type,
+                brief_text=values.get("brief"),
+                output_text=values.get("raw_output"),
+            )
+            trace_url = await self._tracer.export_run(record)
+            if trace_url:
+                async with self._pool.connection() as conn:
+                    await transitions.set_trace_url(conn, run_id, trace_url)
+        except Exception:
+            logger.warning("run %s: trace export skipped after error", run_id, exc_info=True)
 
     async def project(
         self, run_id: str, *, delivery_attempt: int | None = None, repair: bool = False
