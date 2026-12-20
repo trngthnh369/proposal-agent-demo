@@ -74,6 +74,15 @@ def _compose(
 
 def _kill_api() -> None:
     _compose("kill", "api", timeout=30)
+    # `docker compose kill` returns before containerd finishes reaping; starting while still
+    # marked running turns `docker compose start` into a no-op and leaves api exited (137).
+    deadline = time.monotonic() + 15.0
+    while time.monotonic() < deadline:
+        running = _compose("ps", "-q", "--status", "running", "api", timeout=15).stdout.strip()
+        if not running:
+            return
+        time.sleep(0.1)
+    raise AssertionError("api container remained running 15s after docker compose kill")
 
 
 def _start_api(
@@ -102,7 +111,11 @@ def _wait_healthz(timeout_s: float = 120.0) -> None:
         except (urllib.error.URLError, TimeoutError, ConnectionError, OSError):
             pass
         time.sleep(0.5)
-    raise AssertionError(f"stack did not become healthy within {timeout_s}s")
+    ps_out = _compose("ps", "-a", check=False, timeout=15).stdout.strip()
+    logs_out = _compose("logs", "--tail", "80", "api", check=False, timeout=15).stdout.strip()
+    raise AssertionError(
+        f"stack did not become healthy within {timeout_s}s\nps -a:\n{ps_out}\napi logs:\n{logs_out}"
+    )
 
 
 def _api_exec_python(code: str, *args: str, timeout: float = 30) -> str:

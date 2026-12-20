@@ -23,7 +23,7 @@ No `.env` file and no API keys are required. Mock mode runs a deterministic comp
 3. `api` acquires a lifetime advisory lock, runs append-only Alembic migrations (`0001` through `0003_trace_url`), sets up the LangGraph Postgres checkpointer, loads the baked-in local embedding model (`BAAI/bge-small-en-v1.5`, 384 dimensions, offline), seeds 25 synthetic past proposals, and reconciles any nonterminal runs before marking `/api/healthz` ready.
 4. `mock-integrations` connects as the restricted `mock_svc` role to the `mock` schema, and `web` starts nginx on `127.0.0.1:8080`.
 
-On `ubuntu-latest` CI, a fresh-volume cold start with prebuilt images is gated under `90 s` (`api` healthcheck `start_period: 45s`). In CI run `50623241983`, `compose-smoke.sh` (startup on cached layers plus full end-to-end smoke checks) finished in `57 s`.
+On `ubuntu-latest` CI, a fresh-volume cold start with prebuilt images is gated under `90 s` (`api` healthcheck `start_period: 45s`). In CI run `50634058388`, fresh-volume cold start with built images measured `42 s`.
 
 ### Source-build fallback (no GHCR pull)
 

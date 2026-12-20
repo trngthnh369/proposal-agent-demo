@@ -21,7 +21,8 @@ What landed
   `.github/workflows/release.yml`, `.github/workflows/pull-acceptance.yml`): compose pins
   `ghcr.io/trngthnh369/proposal-agent-demo-<service>:${IMAGE_TAG:-v0.1.0}` with `build:` fallback
   and `api.healthcheck.start_period: 45s`; CI canary image scan discovers image names from
-  `docker compose config --format json`; CI gates fresh-volume cold start under `90 s`; `release.yml`
+  `docker compose config --format json`; CI gates fresh-volume cold start under `90 s` (measured
+  `42 s` in CI run `50634058388`); `release.yml`
   publishes multi-arch `linux/amd64,linux/arm64` images on `v*` tags (never `latest`);
   `pull-acceptance.yml` tests anonymous pulls on both architectures post-flip.
 - **Fork-safe CI** (`.github/workflows/ci.yml`, CC5): split the secret-backed `denylist` check into
