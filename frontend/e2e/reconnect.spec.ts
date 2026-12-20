@@ -89,7 +89,10 @@ test.describe("api restart reconnect (hardening)", () => {
 
     // Ignore expected 502/network console errors while the api container restarts.
     const unexpected = consoleErrors.filter(
-      (msg) => !/502|503|504|Failed to fetch|NetworkError|ERR_CONNECTION/i.test(msg),
+      (msg) =>
+        !/502|503|504|Failed to fetch|NetworkError|ERR_CONNECTION|ERR_INCOMPLETE_CHUNKED_ENCODING/i.test(
+          msg,
+        ),
     );
     expect(unexpected).toEqual([]);
   });
