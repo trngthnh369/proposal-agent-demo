@@ -1,0 +1,18 @@
+# Test-only compose override for P8 hardening, kill matrix, and fault recovery.
+# Usage: docker compose -p proposal-agent-hardening -f docker-compose.yml -f scripts/compose.hardening.yml up --build --wait
+# Exposes no extra host ports: /_test/pause and /_fail_next are called via `docker compose exec`.
+services:
+  api:
+    environment:
+      TESTING_ENABLED: "1"
+      ACTIVE_TIME_PERSIST_S: "1.0"
+      RUN_DEADLINE_MOCK_S: "${HARDENING_DEADLINE_S:-60}"
+      DELIVERY_BACKOFF_S: "0.1"
+      DELIVERY_BACKOFF_MAX_S: "0.5"
+      DELIVERY_READY_POLL_S: "0.5"
+      DELIVERY_READY_TIMEOUT_S: "60"
+
+  mock-integrations:
+    environment:
+      MOCK_FAULTS_ENABLED: "true"
+      MOCK_STARTUP_DELAY_S: "${MOCK_STARTUP_DELAY_S:-0}"

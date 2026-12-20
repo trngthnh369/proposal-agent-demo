@@ -35,6 +35,7 @@ from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 from pydantic import ValidationError
 
+from proposal_agent.api.test_hooks import PausePoint, TestPauseController
 from proposal_agent.domain.candidate import (
     candidate_from_edit,
     candidate_payload_hash,
@@ -112,6 +113,7 @@ class GraphDeps:
     retriever: Retriever
     delivery: DeliveryClient
     barrier: NodeBarrier | None = None
+    pause: TestPauseController | None = None
 
 
 def build_graph(
@@ -122,6 +124,8 @@ def build_graph(
 ) -> CompiledStateGraph[RunState, None, RunState, RunState]:
     if deps.barrier is not None and not testing_enabled:
         raise ValueError("the graph barrier is a test hook and needs TESTING_ENABLED=1")
+    if deps.pause is not None and not testing_enabled:
+        raise ValueError("the pause hook is a test hook and needs TESTING_ENABLED=1")
     nodes = _Nodes(deps)
     graph = StateGraph(RunState)
     for name, node in (
@@ -181,6 +185,8 @@ class _Nodes:
         async def wrapped(state: RunState) -> dict[str, Any]:
             if self._deps.barrier is not None:
                 await self._deps.barrier.wait_before(name)
+            if self._deps.pause is not None:
+                await self._deps.pause.wait_if(f"before_node:{name}", state.get("run_id"))
             await self._event(state, EventType.NODE_STARTED, {"node": name})
             token = ledger_scope.set(LedgerScope(run_id=state["run_id"], node=name))
             try:
@@ -357,6 +363,8 @@ class _Nodes:
                 gate_results=gate_results,
                 advisory_override=bool(state.get("advisory_override")),
             )
+        if self._deps.pause is not None:
+            await self._deps.pause.wait_if(PausePoint.AFTER_BEGIN_DELIVERY, run_id)
         refs = []
         epic_key: str | None = None
         for call in _delivery_calls(run_id, proposal_id, version, proposal, state["brief"]):
@@ -367,6 +375,8 @@ class _Nodes:
             ref = await self._deps.delivery.create(call)
             if ref.target is DeliveryTarget.EPIC:
                 epic_key = ref.external_id
+                if self._deps.pause is not None:
+                    await self._deps.pause.wait_if(PausePoint.AFTER_EPIC_DELIVERY, run_id)
             refs.append(
                 {"target": ref.target.value, "item_id": ref.item_id, "external_id": ref.external_id}
             )

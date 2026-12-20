@@ -135,6 +135,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             per_mode_candidates=settings.retrieval_candidates_per_mode,
             force_mode=settings.retrieval_force_mode,
         )
+        pause = getattr(app.state, "test_pause", None)
         deps = GraphDeps(
             pool=db_pool,
             drafter=NativeDrafter(
@@ -148,16 +149,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             ),
             delivery=build_delivery(settings, http),
             barrier=overrides.barrier or barrier_from_settings(settings),
+            pause=pause,
         )
         graph = build_graph(
             deps, checkpointer=checkpointer, testing_enabled=settings.testing_enabled
         )
-        driver = RunDriver(graph, db_pool)
+        driver = RunDriver(graph, db_pool, pause=pause)
 
         async def ready_probe(client: httpx.AsyncClient = http) -> bool:
             return await delivery_target_ready(client)
 
-        service = RunService(db_pool, driver, settings, delivery_ready=ready_probe)
+        service = RunService(db_pool, driver, settings, delivery_ready=ready_probe, pause=pause)
         review = ReviewService(db_pool, CheckpointReviewSource(graph), service)
         report = await Reconciler(db_pool, driver).reconcile()
         service.recover(report.recoveries)

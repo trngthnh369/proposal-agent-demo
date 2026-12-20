@@ -118,3 +118,31 @@ def test_openapi_documents_every_route_and_its_error_codes() -> None:
     assert {"/api/samples", "/api/meta", "/api/runs", "/api/runs/{run_id}"} <= set(paths)
     assert set(paths["/api/runs"]["post"]["responses"]) >= {"202", "415", "422", "429"}
     assert set(paths["/api/runs/{run_id}/review"]["post"]["responses"]) >= {"200", "409"}
+    assert "/_test/pause" not in paths
+
+
+async def test_pause_hook_routes_are_absent_by_default() -> None:
+    async with _client() as client:
+        get_res = await client.get("/_test/pause")
+        post_res = await client.post("/_test/pause?point=before_project")
+    assert get_res.status_code == 404
+    assert post_res.status_code == 404
+
+
+async def test_pause_hook_routes_work_when_testing_enabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TESTING_ENABLED", "1")
+    get_settings.cache_clear()
+    async with _client() as client:
+        bad = await client.post("/_test/pause?point=not_a_real_point")
+        assert bad.status_code == 422
+        armed = await client.post("/_test/pause?point=before_project")
+        assert armed.status_code == 204
+        status = await client.get("/_test/pause")
+        assert status.status_code == 200
+        assert status.json() == {"point": "before_project", "reached": False, "run_id": None}
+        disarmed = await client.delete("/_test/pause")
+        assert disarmed.status_code == 204
+        after = await client.get("/_test/pause")
+        assert after.json()["point"] is None

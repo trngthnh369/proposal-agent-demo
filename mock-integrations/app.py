@@ -27,6 +27,8 @@ import hmac
 import json
 import logging
 import os
+import time
+from collections import deque
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -130,6 +132,7 @@ class MockConfig:
     conninfo: str
     service_token: str
     faults_enabled: bool = False
+    startup_delay_s: float = 0.0
 
     @classmethod
     def from_env(cls) -> MockConfig:
@@ -141,10 +144,16 @@ class MockConfig:
             user=os.environ.get("DB_USER", "mock_svc"),
             password=_required_env("MOCK_DB_PASSWORD"),
         )
+        raw_delay = os.environ.get("MOCK_STARTUP_DELAY_S", "0")
+        try:
+            startup_delay_s = max(0.0, float(raw_delay))
+        except ValueError as exc:
+            raise RuntimeError("MOCK_STARTUP_DELAY_S must be a number") from exc
         return cls(
             conninfo=conninfo,
             service_token=_required_env("MOCK_SERVICE_TOKEN"),
             faults_enabled=os.environ.get("MOCK_FAULTS_ENABLED", "").lower() == "true",
+            startup_delay_s=startup_delay_s,
         )
 
 
@@ -266,15 +275,20 @@ class PgRecordStore:
 
 @dataclass
 class FaultSwitch:
-    """One pending fault per target, consumed by the next matching write."""
+    """Queued faults per target, consumed one at a time by matching writes."""
 
-    pending: dict[Target, FaultMode] = field(default_factory=dict)
+    pending: dict[Target, deque[FaultMode]] = field(default_factory=dict)
 
-    def arm(self, target: Target, mode: FaultMode) -> None:
-        self.pending[target] = mode
+    def arm(self, target: Target, mode: FaultMode, count: int = 1) -> None:
+        queue = self.pending.setdefault(target, deque())
+        for _ in range(count):
+            queue.append(mode)
 
     def take(self, target: Target) -> FaultMode | None:
-        return self.pending.pop(target, None)
+        queue = self.pending.get(target)
+        if not queue:
+            return None
+        return queue.popleft()
 
 
 def fingerprint(route: str, body: BaseModel) -> str:
@@ -370,6 +384,11 @@ def create_app(config: MockConfig | None = None, store: RecordStore | None = Non
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        app.state.ready_at = (
+            time.monotonic() + cfg.startup_delay_s
+            if (cfg.faults_enabled and cfg.startup_delay_s > 0)
+            else 0.0
+        )
         if store is not None:
             app.state.store = store
             yield
@@ -451,6 +470,8 @@ def create_app(config: MockConfig | None = None, store: RecordStore | None = Non
 
     @app.get("/healthz")
     async def healthz(request: Request) -> JSONResponse:
+        if time.monotonic() < getattr(request.app.state, "ready_at", 0.0):
+            return JSONResponse({"status": "starting"}, status_code=503)
         try:
             await request.app.state.store.ping()
         except Exception:
@@ -482,10 +503,15 @@ def create_app(config: MockConfig | None = None, store: RecordStore | None = Non
     if cfg.faults_enabled:
 
         @app.post("/_fail_next", status_code=204)
-        async def fail_next(request: Request, mode: FaultMode, target: Target) -> Response:
+        async def fail_next(
+            request: Request,
+            mode: FaultMode,
+            target: Target,
+            count: Annotated[int, Query(ge=1, le=20)] = 1,
+        ) -> Response:
             if not authorized(request):
                 return unauthorized()
-            faults.arm(target, mode)
+            faults.arm(target, mode, count=count)
             return Response(status_code=204)
 
     return app

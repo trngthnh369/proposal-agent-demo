@@ -62,8 +62,15 @@ class MemoryStore:
 _NOW = datetime(2026, 12, 16, tzinfo=UTC)
 
 
-def _client(store: MemoryStore, *, faults: bool = False) -> TestClient:
-    config = MockConfig(conninfo="unused", service_token=TOKEN, faults_enabled=faults)
+def _client(
+    store: MemoryStore, *, faults: bool = False, startup_delay_s: float = 0.0
+) -> TestClient:
+    config = MockConfig(
+        conninfo="unused",
+        service_token=TOKEN,
+        faults_enabled=faults,
+        startup_delay_s=startup_delay_s,
+    )
     return TestClient(create_app(config, store=store))
 
 
@@ -229,3 +236,23 @@ def test_payload_page_truncates_long_payloads() -> None:
         _post(client, "/rest/api/3/issue", epic, "k1")
         page = client.get("/")
     assert "(truncated)" in page.text and "x" * 5000 not in page.text
+
+
+def test_fault_switch_count_queues_multiple_faults() -> None:
+    store = MemoryStore()
+    with _client(store, faults=True) as client:
+        res = client.post("/_fail_next?mode=before&target=epic&count=2", headers=AUTH)
+        assert res.status_code == 204
+        assert _post(client, "/rest/api/3/issue", _epic(), "k1").status_code == 503
+        assert _post(client, "/rest/api/3/issue", _epic(), "k1").status_code == 503
+        assert _post(client, "/rest/api/3/issue", _epic(), "k1").status_code == 201
+    assert len(store.records) == 1
+
+
+def test_startup_delay_is_honored_only_when_faults_enabled() -> None:
+    with _client(MemoryStore(), faults=False, startup_delay_s=10.0) as client:
+        assert client.get("/healthz").status_code == 200
+    with _client(MemoryStore(), faults=True, startup_delay_s=10.0) as client:
+        res = client.get("/healthz")
+        assert res.status_code == 503
+        assert res.json() == {"status": "starting"}

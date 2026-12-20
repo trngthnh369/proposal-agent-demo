@@ -16,6 +16,7 @@ from proposal_agent.api.guards import RequestGuards, validation_error_handler
 from proposal_agent.api.lifespan import lifespan
 from proposal_agent.api.routes import router
 from proposal_agent.api.runtime import RuntimeOverrides
+from proposal_agent.api.test_hooks import TestPauseController, build_test_router
 from proposal_agent.config import Settings, get_settings
 from proposal_agent.runs.service import ServiceClosed
 
@@ -89,11 +90,16 @@ def create_app(
     )
     app.state.ready = False
     app.state.overrides = overrides
+    app.state.test_pause = None
     app.add_middleware(RequestGuards, max_bytes=settings.request_body_max_bytes)
     app.add_exception_handler(RequestValidationError, validation_error_handler)
     app.add_exception_handler(StarletteHTTPException, _http_error)
     app.add_exception_handler(ServiceClosed, _service_closed)
     app.include_router(router)
+    if settings.testing_enabled:
+        pause = TestPauseController()
+        app.state.test_pause = pause
+        app.include_router(build_test_router(pause))
 
     @app.get("/api/healthz")
     async def healthz(

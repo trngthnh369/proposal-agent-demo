@@ -3,6 +3,51 @@
 Append-only running log of what each phase left in place, decisions taken and anything the
 next phase has to watch out for. One section per phase; latest first.
 
+## P8 - Hardening (2026-12-20)
+
+What landed
+
+- **Test-only pause hooks** (`backend/proposal_agent/api/test_hooks.py`): mounted under
+  `/_test/pause` ONLY when `TESTING_ENABLED=1` and excluded from OpenAPI. Supports
+  `before_start_segment`, `before_project`, `after_review_claim`, `after_retry_delivery_claim`,
+  `after_begin_delivery`, `after_epic_delivery`, and `before_node:<node>` for every barrier node.
+  Wired into `api/app.py`, `api/lifespan.py`, `graph/build.py`, `runs/driver.py`, and
+  `runs/service.py`. `build_graph` refuses a pause hook when `testing_enabled=False`.
+- **Mock test extensions** (`mock-integrations/app.py`): `FaultSwitch.arm(..., count=1)` and
+  `POST /_fail_next?count=<1..20>` for deterministic retry-exhaustion tests, plus
+  `MOCK_STARTUP_DELAY_S` (honored only when `MOCK_FAULTS_ENABLED=true`) to hold `/healthz` at 503
+  during delayed-mock cold restart recovery tests.
+- **Compose hardening override** (`scripts/compose.hardening.yml`): enables test hooks and
+  mock faults without exposing extra host ports.
+- **Hardening suite** (`backend/tests/hardening/test_compose_hardening.py`, marker `hardening`,
+  gated by `RUN_HARDENING=1`): proxy isolation checks, full kill matrix with immediate restarts
+  (`queued`, `running`, `awaiting_review`, between checkpoint and projection for draft and
+  terminal, after review claim + lost-response replay, `resuming`, `delivering` after begin and
+  after epic, after `retry-delivery` claim), delivery faults (`after_commit` epic/issue, `before`
+  deal, exhausted retries + `retry-delivery`, `mock-integrations` restart mid-delivery, concurrent
+  identical writes), delayed-mock cold restart, and budget outage/repeated-kill bounds. Verifies
+  unique delivery and zero orphan ledger rows on every kill case.
+- **Browser reconnect test** (`frontend/e2e/reconnect.spec.ts`, gated by `E2E_HARDENING=1`): kills
+  and restarts `api` mid-run while `/runs/<id>` stays open, verifies reconnect, review approval,
+  and completion.
+- **Volume upgrade and restore** (`scripts/verify-volume-upgrade.py`): boots the P7 baseline
+  commit (`c81c8b3`) in a temporary worktree, populates runs in three states, takes a `pg_dump`,
+  upgrades the populated volume to the current tree, and restores the dump into a fresh stack.
+- **Docs and CI**: added `docs/architecture.md` (with upgrade, `pg_dump`/restore, and
+  `docker compose down -v` reset paths) and `.github/workflows/hardening.yml` (offline check,
+  hardening matrix + browser reconnect, volume upgrade).
+
+Verification
+
+- Local backend: `ruff check`, `ruff format --check`, `mypy` (58 source files),
+  `pytest -q tests/unit tests/api` (315 passed, 0 warnings).
+- Local mock-integrations: `ruff check`, `pytest -q` (18 passed).
+- Local frontend: `npm run lint`, `npm run typecheck`, `npm test` (32 passed).
+- Compose-level hardening (`tests/hardening/test_compose_hardening.py`), browser reconnect
+  (`e2e/reconnect.spec.ts`), offline check (`scripts/compose-offline-check.sh`), and P7 volume
+  upgrade/restore (`scripts/verify-volume-upgrade.py`) execute in
+  `.github/workflows/hardening.yml`.
+
 ## P7 - Frontend, E2E, draft quick start (2026-12-17)
 
 Upgrade baseline for P8: the P8 volume upgrade check starts from the commit that introduced this

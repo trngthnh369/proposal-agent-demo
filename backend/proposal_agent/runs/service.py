@@ -41,6 +41,7 @@ from typing import Any, Final, TypeVar
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
+from proposal_agent.api.test_hooks import PausePoint, TestPauseController
 from proposal_agent.config import Settings
 from proposal_agent.runs import transitions
 from proposal_agent.runs.driver import (
@@ -83,6 +84,7 @@ class RunService:
         settings: Settings,
         *,
         delivery_ready: ReadyProbe | None = None,
+        pause: TestPauseController | None = None,
     ) -> None:
         self._pool = pool
         self._driver = driver
@@ -92,6 +94,7 @@ class RunService:
         self._ready_timeout_s = settings.delivery_ready_timeout_s
         self._ready_poll_s = settings.delivery_ready_poll_s
         self._delivery_ready = delivery_ready
+        self._pause = pause
         self._slots = asyncio.Semaphore(settings.run_concurrency)
         self._tasks: set[asyncio.Task[None]] = set()
         self._pending_new = 0
@@ -123,6 +126,8 @@ class RunService:
 
     async def resume(self, run_id: str, decision_id: str) -> None:
         """P5 `RunScheduler`: schedule the claimed decision; never awaits the segment."""
+        if self._pause is not None:
+            await self._pause.wait_if(PausePoint.AFTER_REVIEW_CLAIM, run_id)
         if not self._spawn(self._resume_claimed(run_id, decision_id), run_id):
             logger.warning("run %s claimed during shutdown; recovery resumes it", run_id)
 
@@ -134,6 +139,8 @@ class RunService:
             attempt = await transitions.claim_retry_delivery(conn, run_id)
         if attempt is None:
             return None
+        if self._pause is not None:
+            await self._pause.wait_if(PausePoint.AFTER_RETRY_DELIVERY_CLAIM, run_id)
 
         async def segment(budget: float) -> SegmentResult:
             return await self._driver.continue_from_checkpoint(
@@ -166,6 +173,8 @@ class RunService:
             return await self._driver.start(run_id, budget_s=budget)
 
         try:
+            if self._pause is not None:
+                await self._pause.wait_if(PausePoint.BEFORE_START_SEGMENT, run_id)
             crash = await self._execute(run_id, segment, accrued_s=0.0, delivery_attempt=None)
         finally:
             # The run is past its first segment: its queue place is free again, also while a

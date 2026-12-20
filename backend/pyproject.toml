@@ -68,4 +68,7 @@ asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 # tests/support holds shared helpers, imported as `support.*`.
 pythonpath = ["tests"]
-markers = ["model: needs the pinned embedding model in MODEL_CACHE_DIR (tests/integration)"]
+markers = [
+    "model: needs the pinned embedding model in MODEL_CACHE_DIR (tests/integration)",
+    "hardening: compose-level kill, fault, and recovery suite (RUN_HARDENING=1)",
+]

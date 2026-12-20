@@ -1,0 +1,87 @@
+name: hardening
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hardening-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  offline-check:
+    name: offline api network check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: run compose offline check
+        run: sh scripts/compose-offline-check.sh
+
+  hardening-matrix:
+    name: kill matrix, fault recovery, browser reconnect
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: sync backend test deps
+        working-directory: backend
+        run: uv sync --locked
+      - name: install frontend deps and Playwright Chromium
+        working-directory: frontend
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
+      - name: run compose hardening suite
+        working-directory: backend
+        env:
+          RUN_HARDENING: "1"
+        run: uv run pytest -v --tb=short tests/hardening/test_compose_hardening.py
+      - name: start hardening stack for browser reconnect test
+        env:
+          WEB_PORT: "18080"
+        run: docker compose -p proposal-agent-hardening -f docker-compose.yml -f scripts/compose.hardening.yml up --build --wait --wait-timeout 300
+      - name: run browser reconnect test
+        working-directory: frontend
+        env:
+          CI: "true"
+          E2E_HARDENING: "1"
+          E2E_BASE_URL: http://127.0.0.1:18080
+          HARDENING_PROJECT: proposal-agent-hardening
+          HARDENING_WEB_PORT: "18080"
+        run: npx playwright test e2e/reconnect.spec.ts
+      - name: logs on failure
+        if: failure()
+        env:
+          WEB_PORT: "18080"
+        run: docker compose -p proposal-agent-hardening -f docker-compose.yml -f scripts/compose.hardening.yml logs --tail 200
+      - name: tear down
+        if: always()
+        env:
+          WEB_PORT: "18080"
+        run: docker compose -p proposal-agent-hardening -f docker-compose.yml -f scripts/compose.hardening.yml down -v
+
+  volume-upgrade:
+    name: volume upgrade from P7 and pg_dump restore
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - name: sync backend deps
+        working-directory: backend
+        run: uv sync --locked
+      - name: run volume upgrade and restore check
+        run: uv run --project backend python scripts/verify-volume-upgrade.py

@@ -46,6 +46,7 @@ from langgraph.types import Command, StateSnapshot
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
+from proposal_agent.api.test_hooks import PausePoint, TestPauseController
 from proposal_agent.domain.candidate import derived_totals
 from proposal_agent.domain.schemas import GateResult, Proposal, RetrievalMode
 from proposal_agent.graph.build import CandidateMismatch
@@ -134,9 +135,12 @@ class RunDriver:
         self,
         graph: CompiledStateGraph[RunState, None, RunState, RunState],
         pool: AsyncConnectionPool[AsyncConnection],
+        *,
+        pause: TestPauseController | None = None,
     ) -> None:
         self._graph = graph
         self._pool = pool
+        self._pause = pause
 
     @property
     def graph(self) -> CompiledStateGraph[RunState, None, RunState, RunState]:
@@ -226,6 +230,8 @@ class RunDriver:
             logger.exception("graph segment failed for run %s", run_id)
             reason = internal_error_reason(exc)
         if reason is None:
+            if self._pause is not None:
+                await self._pause.wait_if(PausePoint.BEFORE_PROJECT, run_id)
             return await self.project(run_id, delivery_attempt=delivery_attempt)
         try:
             return await self.finish_error(run_id, reason, delivery_attempt)
