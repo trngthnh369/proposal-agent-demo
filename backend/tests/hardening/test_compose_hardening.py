@@ -46,6 +46,7 @@ COMPOSE_FILES = (
 def _compose(
     *args: str,
     env: dict[str, str] | None = None,
+    input_text: str | None = None,
     check: bool = True,
     timeout: float = 300,
 ) -> subprocess.CompletedProcess[str]:
@@ -57,6 +58,7 @@ def _compose(
         cmd,
         cwd=REPO_ROOT,
         env=merged_env,
+        input=input_text,
         capture_output=True,
         text=True,
         check=False,
@@ -74,9 +76,16 @@ def _kill_api() -> None:
     _compose("kill", "api", timeout=30)
 
 
-def _start_api(*, deadline_s: int | None = None, recreate: bool = False) -> None:
+def _start_api(
+    *,
+    deadline_s: int | None = None,
+    barrier_node: str = "",
+    recreate: bool = False,
+) -> None:
     if recreate:
-        extra_env = {"HARDENING_DEADLINE_S": str(deadline_s)} if deadline_s is not None else None
+        extra_env: dict[str, str] = {"HARDENING_BARRIER_NODE": barrier_node}
+        if deadline_s is not None:
+            extra_env["HARDENING_DEADLINE_S"] = str(deadline_s)
         _compose("up", "-d", "--no-build", "--force-recreate", "api", env=extra_env, timeout=120)
     else:
         _compose("start", "api", timeout=60)
@@ -177,8 +186,7 @@ def _psql(sql: str, params: dict[str, str] | None = None) -> str:
         "-At",
         "-F",
         "|",
-        "-c",
-        sql,
+        input_text=sql + "\n",
         timeout=30,
     )
     return res.stdout.strip()
@@ -622,10 +630,10 @@ def test_cold_restart_with_delayed_mock_completes_delivery_automatically() -> No
 
 def test_budget_survives_long_outage_and_bounds_repeated_kills() -> None:
     # 1. Long outage (> deadline) must not consume execution budget.
-    _start_api(deadline_s=20, recreate=True)
+    _start_api(deadline_s=20, barrier_node="", recreate=True)
     try:
-        r_outage = _create_run(_sample_brief())
         _arm_pause("before_node:draft")
+        r_outage = _create_run(_sample_brief())
         _wait_pause_reached()
         _kill_api()
         time.sleep(22)
@@ -635,25 +643,28 @@ def test_budget_survives_long_outage_and_bounds_repeated_kills() -> None:
 
         # 2. Repeated immediate kills of a partially spent run stay within budget + 5s * kills.
         budget_s = 10
-        _start_api(deadline_s=budget_s, recreate=True)
-        _arm_pause("before_node:draft")
+        _start_api(deadline_s=budget_s, barrier_node="draft", recreate=True)
         r_budget = _create_run(_sample_brief())
         kills = 0
         while kills < 6:
-            try:
-                _wait_pause_reached(timeout_s=15)
-            except AssertionError:
-                break
-            time.sleep(3.5)
-            view_now = _get_run(r_budget)
-            if view_now["status"] in ("failed", "awaiting_review"):
+            deadline = time.monotonic() + 20.0
+            target_elapsed = (kills + 1) * 2.0
+            while time.monotonic() < deadline:
+                view_now = _get_run(r_budget)
+                if view_now["status"] == "failed":
+                    break
+                raw_elapsed = _psql(
+                    "SELECT active_elapsed_s FROM runs WHERE id = :'run_id'",
+                    {"run_id": r_budget},
+                )
+                if float(raw_elapsed) >= min(target_elapsed, budget_s):
+                    break
+                time.sleep(0.5)
+            if _get_run(r_budget)["status"] == "failed":
                 break
             _kill_api()
             kills += 1
             _start_api()
-            if _get_run(r_budget)["status"] == "failed":
-                break
-            _arm_pause("before_node:draft")
         final = _wait_status(r_budget, {"failed"}, timeout_s=30)
         assert final["failure_reason"] == "deadline"
         elapsed = float(
@@ -664,4 +675,4 @@ def test_budget_survives_long_outage_and_bounds_repeated_kills() -> None:
         )
         assert elapsed <= budget_s + 5.0 * max(kills, 1)
     finally:
-        _start_api(deadline_s=60, recreate=True)
+        _start_api(deadline_s=60, barrier_node="", recreate=True)
