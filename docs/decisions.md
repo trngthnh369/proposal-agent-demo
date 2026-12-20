@@ -275,6 +275,19 @@ is the one the backend sends.
   - P4: `validate` may treat a `line_items_mapped` failure on a draft as retryable; the mock provider must surface the composer's `ValueError` when `hours_out_of_range` meets lines with no hour band.
   - P5: the 20-character brief minimum (CC5) is enforced by the API from settings; the domain `Brief` only rejects blank text.
 
+## P11 note: prebuilt images, fork-safe CI, and cold-start budget
+
+- `docker-compose.yml` pins `ghcr.io/trngthnh369/proposal-agent-demo-<service>:${IMAGE_TAG:-v0.1.0}`
+  (never `latest`) and retains `build:` as the source-build fallback.
+- `.github/workflows/release.yml` builds multi-arch (`linux/amd64,linux/arm64`) images on `v*` tag
+  pushes and optional manual dispatch; `.github/workflows/pull-acceptance.yml` tests anonymous
+  `docker compose pull --policy always` and the quick-start flow on both architectures.
+- `api.healthcheck.start_period` is set to `45s`, and the `compose` job in `.github/workflows/ci.yml`
+  discovers built image names from `docker compose config --format json` and gates fresh-volume
+  cold start under `90 s`.
+- The secret-backed `denylist` check runs in its own CI job gated to trusted refs so fork pull
+  requests run every keyless job and report `denylist` as skipped rather than failed (CC5).
+
 ## Windows host note
 
 On Windows the default asyncio loop is the `ProactorEventLoop`, which psycopg's async mode rejects (`spikes/test_windows_loop.py`).

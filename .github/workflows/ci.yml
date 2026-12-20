@@ -47,7 +47,23 @@ jobs:
           done
 
   style:
-    name: style and denylist checks
+    name: style checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: seeded-input tests for the checks
+        run: node --test scripts/tests/checks.test.cjs
+      - name: style check (em dash, emoji, hype words, secret shapes)
+        run: node scripts/style-check.cjs
+
+  # Secret-backed check: runs on trusted refs only and reports skipped (not failed) on fork PRs (CC5).
+  denylist:
+    name: denylist check (full history)
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -57,11 +73,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-      - name: seeded-input tests for the checks
-        run: node --test scripts/tests/checks.test.cjs
-      - name: style check (em dash, emoji, hype words, secret shapes)
-        run: node scripts/style-check.cjs
-      # Fails closed when the secret is missing (fork pull requests never receive secrets).
+      # Fails closed when the secret is missing on trusted refs.
       - name: denylist check over tracked files and full history
         env:
           DENYLIST: ${{ secrets.DENYLIST }}
@@ -168,7 +180,12 @@ jobs:
           rm -f .env .env.local backend/.env data/.env eval/.env.production frontend/.env frontend/.env.local mock-integrations/.env
       - name: no image holds a canary, an env file or .git
         run: |
-          for image in proposal-agent/api:local proposal-agent/mock-integrations:local proposal-agent/web:local; do
+          images=$(docker compose config --format json | jq -r '.services[] | select(.build != null) | .image')
+          if [ -z "$images" ]; then
+            echo "ERROR: no built images found in rendered compose config" >&2
+            exit 1
+          fi
+          for image in $images; do
             echo "checking $image"
             # -xdev keeps the search on the image filesystem (not /proc, /sys, /dev). A control
             # file proves the search can find the canary, so an empty result is a real "clean".
@@ -182,6 +199,18 @@ jobs:
               if [ -n "$leaks$files" ]; then echo "found:"; echo "$leaks"; echo "$files"; exit 1; fi
               echo "clean"'
           done
+      - name: cold-start timing gate (fresh volume, built images, budget 90s)
+        run: |
+          test ! -e .env
+          docker compose down -v --remove-orphans >/dev/null 2>&1 || true
+          start_ts=$(date +%s)
+          docker compose up --no-build --wait --wait-timeout 90
+          elapsed=$(($(date +%s) - start_ts))
+          echo "cold start (fresh volume, built images): ${elapsed}s (budget 90s)"
+          if [ "$elapsed" -gt 90 ]; then
+            echo "ERROR: cold start exceeded 90s budget (${elapsed}s)" >&2
+            exit 1
+          fi
       - name: smoke test without any .env
         run: |
           test ! -e .env

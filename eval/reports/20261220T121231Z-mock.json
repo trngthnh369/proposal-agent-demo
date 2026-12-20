@@ -1,0 +1,675 @@
+{
+  "timestamp": "20261220T121231Z",
+  "meta": {
+    "mode": "mock",
+    "providers": [
+      "mock"
+    ],
+    "requested_models": [
+      "mock-composer"
+    ],
+    "response_models": [
+      "mock-composer"
+    ],
+    "embedding_model": "BAAI/bge-small-en-v1.5",
+    "embedding_revision": "aa8f8b060edb00e03bfdd08813a2949946c8ba55",
+    "corpus_version": "9b07fe46a069a25c",
+    "app_version": "60612bc"
+  },
+  "summaries": {
+    "clean": {
+      "category": "clean",
+      "planned": 10,
+      "not_applicable": 0,
+      "completed": 10,
+      "timeouts": 0,
+      "metrics": {
+        "outcome_match": {
+          "observed": 10,
+          "eligible": 10,
+          "planned": 10,
+          "value": 1.0
+        },
+        "schema_valid_first_attempt": {
+          "observed": 10,
+          "eligible": 10,
+          "planned": 10,
+          "value": 1.0
+        },
+        "schema_valid_after_retries": {
+          "observed": 10,
+          "eligible": 10,
+          "planned": 10,
+          "value": 1.0
+        },
+        "blocking_gate_pass": {
+          "observed": 9,
+          "eligible": 9,
+          "planned": 10,
+          "value": 1.0
+        },
+        "advisory_flag_rate": {
+          "observed": 3,
+          "eligible": 10,
+          "planned": 10,
+          "value": 0.3
+        },
+        "retrieval_hit_rate": {
+          "observed": 9,
+          "eligible": 9,
+          "planned": 10,
+          "value": 1.0
+        },
+        "capability_coverage": {
+          "observed": 9,
+          "eligible": 9,
+          "planned": 10,
+          "value": 1.0
+        },
+        "retrieval_mode_match": {
+          "observed": 10,
+          "eligible": 10,
+          "planned": 10,
+          "value": 1.0
+        }
+      },
+      "mean_latency_ms": 513.8,
+      "p95_latency_ms": 517.0,
+      "mean_llm_cost_usd": 0.0,
+      "unknown_cost_cases": 0
+    },
+    "fault": {
+      "category": "fault",
+      "planned": 4,
+      "not_applicable": 0,
+      "completed": 4,
+      "timeouts": 0,
+      "metrics": {
+        "outcome_match": {
+          "observed": 4,
+          "eligible": 4,
+          "planned": 4,
+          "value": 1.0
+        },
+        "schema_valid_first_attempt": {
+          "observed": 2,
+          "eligible": 4,
+          "planned": 4,
+          "value": 0.5
+        },
+        "schema_valid_after_retries": {
+          "observed": 3,
+          "eligible": 4,
+          "planned": 4,
+          "value": 0.75
+        },
+        "blocking_gate_pass": {
+          "observed": 2,
+          "eligible": 2,
+          "planned": 4,
+          "value": 1.0
+        },
+        "advisory_flag_rate": {
+          "observed": 1,
+          "eligible": 3,
+          "planned": 4,
+          "value": 0.3333333333333333
+        },
+        "retrieval_hit_rate": {
+          "observed": 4,
+          "eligible": 4,
+          "planned": 4,
+          "value": 1.0
+        },
+        "capability_coverage": {
+          "observed": 2,
+          "eligible": 2,
+          "planned": 4,
+          "value": 1.0
+        },
+        "retrieval_mode_match": {
+          "observed": 4,
+          "eligible": 4,
+          "planned": 4,
+          "value": 1.0
+        }
+      },
+      "mean_latency_ms": 512.5,
+      "p95_latency_ms": 514.0,
+      "mean_llm_cost_usd": 0.0,
+      "unknown_cost_cases": 0
+    }
+  },
+  "cases": [
+    {
+      "id": "eval-01",
+      "category": "clean",
+      "run_id": "46ac22ee-5e67-4b52-bdfc-31ca67f1a34b",
+      "status": "awaiting_review",
+      "expected_outcome": "reaches_review",
+      "observed_outcome": "reaches_review",
+      "outcome_match": true,
+      "expected_retrieval_mode": "vector",
+      "observed_retrieval_mode": "vector",
+      "retrieval_mode_match": true,
+      "schema_valid_first_attempt": true,
+      "schema_valid_after_retries": true,
+      "blocking_gate_pass": true,
+      "has_advisory_flag": false,
+      "failed_blocking_gates": [],
+      "retrieved_ids": [
+        "L024",
+        "L004",
+        "L025",
+        "L009",
+        "L014"
+      ],
+      "retrieval_hit": true,
+      "capability_coverage": 1.0,
+      "latency_ms": 517,
+      "llm_cost_usd": 0.0,
+      "cost_unknown": false,
+      "providers": [
+        "mock"
+      ],
+      "requested_models": [
+        "mock-composer"
+      ],
+      "response_models": [
+        "mock-composer"
+      ]
+    },
+    {
+      "id": "eval-02",
+      "category": "clean",
+      "run_id": "fa4e8e70-b3d6-41f5-a324-2cc6febb32b3",
+      "status": "awaiting_review",
+      "expected_outcome": "reaches_review",
+      "observed_outcome": "reaches_review",
+      "outcome_match": true,
+      "expected_retrieval_mode": "vector",
+      "observed_retrieval_mode": "vector",
+      "retrieval_mode_match": true,
+      "schema_valid_first_attempt": true,
+      "schema_valid_after_retries": true,
+      "blocking_gate_pass": true,
+      "has_advisory_flag": true,
+      "failed_blocking_gates": [],
+      "retrieved_ids": [
+        "L008",
+        "L022",
+        "L023",
+        "L016",
+        "L004"
+      ],
+      "retrieval_hit": true,
+      "capability_coverage": 1.0,
+      "latency_ms": 516,
+      "llm_cost_usd": 0.0,
+      "cost_unknown": false,
+      "providers": [
+        "mock"
+      ],
+      "requested_models": [
+        "mock-composer"
+      ],
+      "response_models": [
+        "mock-composer"
+      ]
+    },
+    {
+      "id": "eval-03",
+      "category": "clean",
+      "run_id": "35364306-5be9-446a-90cd-8ca690a4a41d",
+      "status": "awaiting_review",
+      "expected_outcome": "reaches_review",
+      "observed_outcome": "reaches_review",
+      "outcome_match": true,
+      "expected_retrieval_mode": "vector",
+      "observed_retrieval_mode": "vector",
+      "retrieval_mode_match": true,
+      "schema_valid_first_attempt": true,
+      "schema_valid_after_retries": true,
+      "blocking_gate_pass": true,
+      "has_advisory_flag": true,
+      "failed_blocking_gates": [],
+      "retrieved_ids": [
+        "L003",
+        "L007",
+        "L020",
+        "L009",
+        "L025"
+      ],
+      "retrieval_hit": true,
+      "capability_coverage": 1.0,
+      "latency_ms": 512,
+      "llm_cost_usd": 0.0,
+      "cost_unknown": false,
+      "providers": [
+        "mock"
+      ],
+      "requested_models": [
+        "mock-composer"
+      ],
+      "response_models": [
+        "mock-composer"
+      ]
+    },
+    {
+      "id": "eval-04",
+      "category": "clean",
+      "run_id": "ffecdf83-0ca2-4822-ae39-67cd15667171",
+      "status": "awaiting_review",
+      "expected_outcome": "blocked_at_review",
+      "observed_outcome": "blocked_at_review",
+      "outcome_match": true,
+      "expected_retrieval_mode": "catalog_baseline",
+      "observed_retrieval_mode": "catalog_baseline",
+      "retrieval_mode_match": true,
+      "schema_valid_first_attempt": true,
+      "schema_valid_after_retries": true,
+      "blocking_gate_pass": null,
+      "has_advisory_flag": true,
+      "failed_blocking_gates": [
+        "has_scope_items"
+      ],
+      "retrieved_ids": [],
+      "retrieval_hit": null,
+      "capability_coverage": null,
+      "latency_ms": 513,
+      "llm_cost_usd": 0.0,
+      "cost_unknown": false,
+      "providers": [
+        "mock"
+      ],
+      "requested_models": [
+        "mock-composer"
+      ],
+      "response_models": [
+        "mock-composer"
+      ]
+    },
+    {
+      "id": "eval-05",
+      "category": "clean",
+      "run_id": "8d6f15d6-4e6f-4b43-8da4-0daa414ea2b2",
+      "status": "awaiting_review",
+      "expected_outcome": "reaches_review",
+      "observed_outcome": "reaches_review",
+      "outcome_match": true,
+      "expected_retrieval_mode": "vector",
+      "observed_retrieval_mode": "vector",
+      "retrieval_mode_match": true,
+      "schema_valid_first_attempt": true,
+      "schema_valid_after_retries": true,
+      "blocking_gate_pass": true,
+      "has_advisory_flag": false,
+      "failed_blocking_gates": [],
+      "retrieved_ids": [
+        "L002",
+        "L003",
+        "L009",
+        "L007",
+        "L019"
+      ],
+      "retrieval_hit": true,
+      "capability_coverage": 1.0,
+      "latency_ms": 513,
+      "llm_cost_usd": 0.0,
+      "cost_unknown": false,
+      "providers": [
+        "mock"
+      ],
+      "requested_models": [
+        "mock-composer"
+      ],
+      "response_models": [
+        "mock-composer"
+      ]
+    },
+    {
+      "id": "eval-06",
+      "category": "clean",
+      "run_id": "f1bd7ab7-444c-4c52-a71c-e3a82ceed946",
+      "status": "awaiting_review",
+      "expected_outcome": "reaches_review",
+      "observed_outcome": "reaches_review",
+      "outcome_match": true,
+      "expected_retrieval_mode": "vector",
+      "observed_retrieval_mode": "vector",
+      "retrieval_mode_match": true,
+      "schema_valid_first_attempt": true,
+      "schema_valid_after_retries": true,
+      "blocking_gate_pass": true,
+      "has_advisory_flag": false,
+      "failed_blocking_gates": [],
+      "retrieved_ids": [
+        "L009",
+        "L007",
+        "L001",
+        "L002",
+        "L003"
+      ],
+      "retrieval_hit": true,
+      "capability_coverage": 1.0,
+      "latency_ms": 513,
+      "llm_cost_usd": 0.0,
+      "cost_unknown": false,
+      "providers": [
+        "mock"
+      ],
+      "requested_models": [
+        "mock-composer"
+      ],
+      "response_models": [
+        "mock-composer"
+      ]
+    },
+    {
+      "id": "eval-07",
+      "category": "clean",
+      "run_id": "eb89c906-425d-4750-9325-de50d1cbb4d5",
+      "status": "awaiting_review",
+      "expected_outcome": "reaches_review",
+      "observed_outcome": "reaches_review",
+      "outcome_match": true,
+      "expected_retrieval_mode": "vector",
+      "observed_retrieval_mode": "vector",
+      "retrieval_mode_match": true,
+      "schema_valid_first_attempt": true,
+      "schema_valid_after_retries": true,
+      "blocking_gate_pass": true,
+      "has_advisory_flag": false,
+      "failed_blocking_gates": [],
+      "retrieved_ids": [
+        "L020",
+        "L013",
+        "L009",
+        "L008",
+        "L010"
+      ],
+      "retrieval_hit": true,
+      "capability_coverage": 1.0,
+      "latency_ms": 516,
+      "llm_cost_usd": 0.0,
+      "cost_unknown": false,
+      "providers": [
+        "mock"
+      ],
+      "requested_models": [
+        "mock-composer"
+      ],
+      "response_models": [
+        "mock-composer"
+      ]
+    },
+    {
+      "id": "eval-08",
+      "category": "clean",
+      "run_id": "d3ec174d-9c6a-4d73-bee2-fa43f7f02103",
+      "status": "awaiting_review",
+      "expected_outcome": "reaches_review",
+      "observed_outcome": "reaches_review",
+      "outcome_match": true,
+      "expected_retrieval_mode": "vector",
+      "observed_retrieval_mode": "vector",
+      "retrieval_mode_match": true,
+      "schema_valid_first_attempt": true,
+      "schema_valid_after_retries": true,
+      "blocking_gate_pass": true,
+      "has_advisory_flag": false,
+      "failed_blocking_gates": [],
+      "retrieved_ids": [
+        "L003",
+        "L009",
+        "L024",
+        "L002",
+        "L020"
+      ],
+      "retrieval_hit": true,
+      "capability_coverage": 1.0,
+      "latency_ms": 517,
+      "llm_cost_usd": 0.0,
+      "cost_unknown": false,
+      "providers": [
+        "mock"
+      ],
+      "requested_models": [
+        "mock-composer"
+      ],
+      "response_models": [
+        "mock-composer"
+      ]
+    },
+    {
+      "id": "eval-09",
+      "category": "clean",
+      "run_id": "c274ed4f-2aa5-4e51-9005-9eba705c238f",
+      "status": "awaiting_review",
+      "expected_outcome": "reaches_review",
+      "observed_outcome": "reaches_review",
+      "outcome_match": true,
+      "expected_retrieval_mode": "vector",
+      "observed_retrieval_mode": "vector",
+      "retrieval_mode_match": true,
+      "schema_valid_first_attempt": true,
+      "schema_valid_after_retries": true,
+      "blocking_gate_pass": true,
+      "has_advisory_flag": false,
+      "failed_blocking_gates": [],
+      "retrieved_ids": [
+        "L020",
+        "L004",
+        "L017",
+        "L002",
+        "L013"
+      ],
+      "retrieval_hit": true,
+      "capability_coverage": 1.0,
+      "latency_ms": 511,
+      "llm_cost_usd": 0.0,
+      "cost_unknown": false,
+      "providers": [
+        "mock"
+      ],
+      "requested_models": [
+        "mock-composer"
+      ],
+      "response_models": [
+        "mock-composer"
+      ]
+    },
+    {
+      "id": "eval-10",
+      "category": "clean",
+      "run_id": "b679ccdd-bb35-489e-bd90-93eb8369eadf",
+      "status": "awaiting_review",
+      "expected_outcome": "reaches_review",
+      "observed_outcome": "reaches_review",
+      "outcome_match": true,
+      "expected_retrieval_mode": "vector",
+      "observed_retrieval_mode": "vector",
+      "retrieval_mode_match": true,
+      "schema_valid_first_attempt": true,
+      "schema_valid_after_retries": true,
+      "blocking_gate_pass": true,
+      "has_advisory_flag": false,
+      "failed_blocking_gates": [],
+      "retrieved_ids": [
+        "L007",
+        "L019",
+        "L003",
+        "L002",
+        "L011"
+      ],
+      "retrieval_hit": true,
+      "capability_coverage": 1.0,
+      "latency_ms": 510,
+      "llm_cost_usd": 0.0,
+      "cost_unknown": false,
+      "providers": [
+        "mock"
+      ],
+      "requested_models": [
+        "mock-composer"
+      ],
+      "response_models": [
+        "mock-composer"
+      ]
+    },
+    {
+      "id": "fault-invalid-json-first",
+      "category": "fault",
+      "run_id": "434059d5-fcbb-451b-acb0-6f677fd2aada",
+      "status": "awaiting_review",
+      "expected_outcome": "reaches_review",
+      "observed_outcome": "reaches_review",
+      "outcome_match": true,
+      "expected_retrieval_mode": "vector",
+      "observed_retrieval_mode": "vector",
+      "retrieval_mode_match": true,
+      "schema_valid_first_attempt": false,
+      "schema_valid_after_retries": true,
+      "blocking_gate_pass": true,
+      "has_advisory_flag": false,
+      "failed_blocking_gates": [],
+      "retrieved_ids": [
+        "L024",
+        "L004",
+        "L025",
+        "L009",
+        "L014"
+      ],
+      "retrieval_hit": true,
+      "capability_coverage": 1.0,
+      "latency_ms": 512,
+      "llm_cost_usd": 0.0,
+      "cost_unknown": false,
+      "providers": [
+        "mock"
+      ],
+      "requested_models": [
+        "mock-composer"
+      ],
+      "response_models": [
+        "mock-composer"
+      ]
+    },
+    {
+      "id": "fault-invalid-json-always",
+      "category": "fault",
+      "run_id": "afd6796f-7ed0-433f-ba8a-d708ff03f5dc",
+      "status": "failed",
+      "expected_outcome": "failed",
+      "observed_outcome": "failed",
+      "outcome_match": true,
+      "expected_retrieval_mode": "vector",
+      "observed_retrieval_mode": "vector",
+      "retrieval_mode_match": true,
+      "schema_valid_first_attempt": false,
+      "schema_valid_after_retries": false,
+      "blocking_gate_pass": null,
+      "has_advisory_flag": null,
+      "failed_blocking_gates": [],
+      "retrieved_ids": [
+        "L024",
+        "L004",
+        "L025",
+        "L009",
+        "L014"
+      ],
+      "retrieval_hit": true,
+      "capability_coverage": null,
+      "latency_ms": 511,
+      "llm_cost_usd": 0.0,
+      "cost_unknown": false,
+      "providers": [
+        "mock"
+      ],
+      "requested_models": [
+        "mock-composer"
+      ],
+      "response_models": [
+        "mock-composer"
+      ]
+    },
+    {
+      "id": "fault-hours-out-of-range",
+      "category": "fault",
+      "run_id": "46fec067-41d1-4c0b-9e97-6b5c38518d7c",
+      "status": "awaiting_review",
+      "expected_outcome": "reaches_review",
+      "observed_outcome": "reaches_review",
+      "outcome_match": true,
+      "expected_retrieval_mode": "vector",
+      "observed_retrieval_mode": "vector",
+      "retrieval_mode_match": true,
+      "schema_valid_first_attempt": true,
+      "schema_valid_after_retries": true,
+      "blocking_gate_pass": true,
+      "has_advisory_flag": true,
+      "failed_blocking_gates": [],
+      "retrieved_ids": [
+        "L024",
+        "L004",
+        "L025",
+        "L009",
+        "L014"
+      ],
+      "retrieval_hit": true,
+      "capability_coverage": 1.0,
+      "latency_ms": 514,
+      "llm_cost_usd": 0.0,
+      "cost_unknown": false,
+      "providers": [
+        "mock"
+      ],
+      "requested_models": [
+        "mock-composer"
+      ],
+      "response_models": [
+        "mock-composer"
+      ]
+    },
+    {
+      "id": "fault-empty-draft",
+      "category": "fault",
+      "run_id": "8f69564d-84e7-4147-9784-24ec7f17a6db",
+      "status": "awaiting_review",
+      "expected_outcome": "blocked_at_review",
+      "observed_outcome": "blocked_at_review",
+      "outcome_match": true,
+      "expected_retrieval_mode": "vector",
+      "observed_retrieval_mode": "vector",
+      "retrieval_mode_match": true,
+      "schema_valid_first_attempt": true,
+      "schema_valid_after_retries": true,
+      "blocking_gate_pass": null,
+      "has_advisory_flag": false,
+      "failed_blocking_gates": [
+        "has_scope_items"
+      ],
+      "retrieved_ids": [
+        "L024",
+        "L004",
+        "L025",
+        "L009",
+        "L014"
+      ],
+      "retrieval_hit": true,
+      "capability_coverage": null,
+      "latency_ms": 513,
+      "llm_cost_usd": 0.0,
+      "cost_unknown": false,
+      "providers": [
+        "mock"
+      ],
+      "requested_models": [
+        "mock-composer"
+      ],
+      "response_models": [
+        "mock-composer"
+      ]
+    }
+  ]
+}

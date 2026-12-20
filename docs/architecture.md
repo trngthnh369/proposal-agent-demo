@@ -5,6 +5,16 @@ human review, and creates mocked Jira and CRM records idempotently. All data is 
 
 ## Services
 
+```mermaid
+flowchart LR
+  Browser["Browser (127.0.0.1:8080)"] --> Web["web (nginx + React/TS)"]
+  Web -->|"/api/* (SSE buffering off)"| API["api (FastAPI + LangGraph)"]
+  Web -->|"GET /mock/* (read-only)"| Mock["mock-integrations (FastAPI)"]
+  API -->|"Bearer + Idempotency-Key"| Mock
+  API --> DB["db (PostgreSQL 17 + pgvector)"]
+  Mock -->|"mock_svc role (mock schema only)"| DB
+```
+
 | Service | Role | Network boundary |
 |---|---|---|
 | `db` | PostgreSQL 17 with `pgvector` and full-text search. Stores library vectors, runs, proposals, review decisions, ledger rows, run events, LangGraph checkpoints, and the isolated `mock` schema (`mock_svc` role). | Internal only (no published port). `scram-sha-256` TCP auth (CC4). |
@@ -14,11 +24,17 @@ human review, and creates mocked Jira and CRM records idempotently. All data is 
 
 ## Graph flow
 
-```text
-intake -> retrieve -> draft -> validate (max 3 attempts) -> gates -> review (interrupt)
-                                                                       |
-                                                                       v
-                                                                  apply_edits -> gates -> create_tasks
+```mermaid
+flowchart LR
+  Intake["intake"] --> Retrieve["retrieve (pgvector + FTS)"]
+  Retrieve --> Draft["draft"]
+  Draft --> Validate["validate (max 3 attempts)"]
+  Validate -->|"retry on schema error"| Draft
+  Validate -->|"valid"| Gates["gates (blocking + advisory)"]
+  Gates --> Review["review (interrupt)"]
+  Review -->|"approve / edit"| ApplyEdits["apply_edits"]
+  ApplyEdits --> PostGates["gates"]
+  PostGates --> CreateTasks["create_tasks (Jira + CRM)"]
 ```
 
 - `review` holds only `interrupt()` so a resume re-run has no side effects (ADR-001).
@@ -52,9 +68,9 @@ intake -> retrieve -> draft -> validate (max 3 attempts) -> gates -> review (int
    docker compose down
    ```
 2. Start the new version so `api` acquires the advisory lock, runs append-only Alembic migrations,
-   reconciles any nonterminal runs, and seeds changed library items:
+   reconciles any nonterminal runs, and seeds changed library items (add `--build` when running from source):
    ```sh
-   docker compose up --build --wait
+   docker compose up --wait
    ```
 3. Smoke-check `GET /api/healthz`, inspect pre-existing runs, and approve any pending review.
 

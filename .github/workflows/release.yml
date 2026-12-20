@@ -1,0 +1,114 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build (never latest)"
+        required: true
+        default: "v0.1.0"
+      publish:
+        description: "Push images to GHCR (manual dispatch only; tag pushes always push)"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_PREFIX: ghcr.io/trngthnh369/proposal-agent-demo
+
+jobs:
+  images:
+    name: build and publish multi-arch images (${{ matrix.service }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: api
+            context: .
+            file: backend/Dockerfile
+          - service: mock-integrations
+            context: mock-integrations
+            file: mock-integrations/Dockerfile
+          - service: web
+            context: frontend
+            file: frontend/Dockerfile
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: resolve release tag and push flag
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_PUBLISH: ${{ inputs.publish }}
+        run: |
+          if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+            tag="${GITHUB_REF_NAME}"
+            should_push="true"
+          else
+            tag="${INPUT_TAG}"
+            should_push="${INPUT_PUBLISH}"
+          fi
+          case "$tag" in
+            "" | latest | *" "*)
+              echo "ERROR: invalid release tag '$tag' (must be non-empty and never latest)" >&2
+              exit 1
+              ;;
+          esac
+          short_sha=$(git rev-parse --short HEAD)
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${short_sha}" >> "$GITHUB_OUTPUT"
+          echo "should_push=${should_push}" >> "$GITHUB_OUTPUT"
+      - name: log in to GHCR
+        if: steps.meta.outputs.should_push == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: build and optionally push ${{ matrix.service }}
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          platforms: linux/amd64,linux/arm64
+          push: ${{ steps.meta.outputs.should_push == 'true' }}
+          tags: |
+            ${{ env.IMAGE_PREFIX }}-${{ matrix.service }}:${{ steps.meta.outputs.tag }}
+            ${{ env.IMAGE_PREFIX }}-${{ matrix.service }}:sha-${{ steps.meta.outputs.short_sha }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/trngthnh369/proposal-agent-demo
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.meta.outputs.tag }}
+          build-args: |
+            APP_GIT_SHA=${{ steps.meta.outputs.short_sha }}
+          cache-from: type=gha,scope=release-${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=release-${{ matrix.service }}
+      - name: record image digest
+        env:
+          SERVICE: ${{ matrix.service }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          PUSHED: ${{ steps.meta.outputs.should_push }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          {
+            echo "### ${SERVICE} (\`${TAG}\`)"
+            echo "- Image: \`${IMAGE_PREFIX}-${SERVICE}:${TAG}\`"
+            echo "- Pushed: \`${PUSHED}\`"
+            echo "- Digest: \`${DIGEST:-local-only}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

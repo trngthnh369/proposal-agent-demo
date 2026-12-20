@@ -1,4 +1,5 @@
 # One command, no keys needed: `docker compose up --wait`, then open http://127.0.0.1:8080
+# Pulls pinned release images from GHCR; add `--build` to build from source instead.
 # Mock mode is the default. Live mode reads provider keys from a local .env (see .env.example).
 #
 # P3 switched the database to scram-sha-256 auth (CC4). The demo-only passwords live in the
@@ -36,7 +37,7 @@ services:
       retries: 20
 
   api:
-    image: proposal-agent/api:local
+    image: ghcr.io/trngthnh369/proposal-agent-demo-api:${IMAGE_TAG:-v0.1.0}
     build:
       context: .
       dockerfile: backend/Dockerfile
@@ -72,9 +73,10 @@ services:
       interval: 5s
       timeout: 5s
       retries: 20
+      start_period: 45s
 
   mock-integrations:
-    image: proposal-agent/mock-integrations:local
+    image: ghcr.io/trngthnh369/proposal-agent-demo-mock-integrations:${IMAGE_TAG:-v0.1.0}
     build:
       context: mock-integrations
     # Connects as `mock_svc` to the `mock` schema only (CC4); the URL is built from parts and
@@ -104,7 +106,7 @@ services:
       retries: 20
 
   web:
-    image: proposal-agent/web:local
+    image: ghcr.io/trngthnh369/proposal-agent-demo-web:${IMAGE_TAG:-v0.1.0}
     build:
       context: frontend
     # Loopback only: exposing the demo on the LAN needs a deliberate change here.

@@ -3,6 +3,38 @@
 Append-only running log of what each phase left in place, decisions taken and anything the
 next phase has to watch out for. One section per phase; latest first.
 
+## P11 - README, harness docs, prebuilt images, ship prep (2026-12-20, awaiting owner flip gate)
+
+What landed
+
+- **Visuals and eval evidence** (`docs/images/`, `eval/reports/`): generated `docs/images/demo.gif`
+  (4.2 s, 3.86 MB, two-pass palette) from Playwright golden-path video artifact (run `50623241986`),
+  copied `golden-path.png`, `review-1280.png`, `review-390.png`, and `completed-1280.png`, and
+  committed the verified mock eval report (`20261220T121231Z-mock.{json,md}` from run `50623242019`).
+- **Final README and docs** (`README.md`, `docs/harness.md`, `docs/architecture.md`,
+  `docs/decisions.md`, `docs/codebase-summary.md`, `CLAUDE.md`): GIF first, one-command quick start
+  plus source-build fallback, GitHub Mermaid diagrams, JD-to-file/test mapping covering every item in
+  `BRIEF.md`, real mock eval tables, live-mode setup strictly reflecting P10 `offline-only` provider
+  states with data-egress notes, simulated items list, CrewAI post-ship backlog note, security notes,
+  and AI coding harness guide.
+- **Prebuilt GHCR images and cold-start gate** (`docker-compose.yml`, `.github/workflows/ci.yml`,
+  `.github/workflows/release.yml`, `.github/workflows/pull-acceptance.yml`): compose pins
+  `ghcr.io/trngthnh369/proposal-agent-demo-<service>:${IMAGE_TAG:-v0.1.0}` with `build:` fallback
+  and `api.healthcheck.start_period: 45s`; CI canary image scan discovers image names from
+  `docker compose config --format json`; CI gates fresh-volume cold start under `90 s`; `release.yml`
+  publishes multi-arch `linux/amd64,linux/arm64` images on `v*` tags (never `latest`);
+  `pull-acceptance.yml` tests anonymous pulls on both architectures post-flip.
+- **Fork-safe CI** (`.github/workflows/ci.yml`, CC5): split the secret-backed `denylist` check into
+  its own job gated to trusted refs so fork PRs run every keyless job and report `denylist` skipped.
+
+Pending owner gate (repo remains private)
+
+- Confirm `plans/` stays untracked.
+- Approve merge `herd/plan-plan-20261215T155842Z-4f8c9f` -> `main` and tag `v0.1.0` (triggers
+  `release.yml` GHCR publish).
+- Approve flipping `trngthnh369/proposal-agent-demo` and its three GHCR packages from `private` to
+  `public`, then dispatch `pull-acceptance.yml` on `v0.1.0`.
+
 ## P10 - Live mode and LangSmith (2026-12-20, offline parts complete)
 
 Provider states

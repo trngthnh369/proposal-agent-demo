@@ -5,7 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Spec: `BRIEF.md`. Plan: `plans/261117-k7q2-proposal-agent-demo/plan.md` (phases P0-P11, contracts CC1-CC7). Decisions: `docs/decisions.md`.
 Work goes phase by phase; the owner reviews each phase before the next starts.
 
-Phase list (as of P7): P0 harness, P1 CI + private remote, P2 domain core, P3 data + retrieval, P4 graph, P5 review + delivery, P6 API runtime, P7 frontend, P8 hardening, P9 eval (crew drafter deferred post-ship), P10 live-mode confirmation, P11 ship.
+Phase list (as of P11): P0 harness, P1 CI + private remote, P2 domain core, P3 data + retrieval, P4 graph, P5 review + delivery, P6 API runtime, P7 frontend, P8 hardening, P9 eval (crew drafter deferred post-ship), P10 live-mode adapters (offline-only), P11 ship prep.
 
 <!-- docs-layer begin (managed by /docs-init - edit outside markers only) -->
 ## Docs (cohesion layer)

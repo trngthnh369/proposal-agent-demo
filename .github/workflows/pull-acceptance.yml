@@ -1,0 +1,145 @@
+name: pull-acceptance
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Published GHCR image tag to verify anonymously"
+        required: true
+        default: "v0.1.0"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pull-acceptance-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pull-quickstart:
+    name: anonymous pull acceptance (${{ matrix.platform }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [linux/amd64, linux/arm64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: enable QEMU for arm64
+        if: matrix.platform == 'linux/arm64'
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - name: verify clean image store and no .env
+        run: |
+          test ! -e .env
+          docker logout ghcr.io >/dev/null 2>&1 || true
+          docker system prune -af --volumes >/dev/null 2>&1 || true
+      - name: pull prebuilt images anonymously
+        env:
+          IMAGE_TAG: ${{ inputs.tag }}
+          DOCKER_DEFAULT_PLATFORM: ${{ matrix.platform }}
+        run: docker compose pull --policy always
+      - name: start stack with --no-build and measure cold start
+        env:
+          IMAGE_TAG: ${{ inputs.tag }}
+          DOCKER_DEFAULT_PLATFORM: ${{ matrix.platform }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          start_ts=$(date +%s)
+          docker compose up --no-build --wait --wait-timeout 180
+          elapsed=$(($(date +%s) - start_ts))
+          echo "cold start (${PLATFORM}, fresh volume, pulled images): ${elapsed}s"
+          if [ "$PLATFORM" = "linux/amd64" ] && [ "$elapsed" -gt 90 ]; then
+            echo "ERROR: amd64 cold start exceeded 90s budget (${elapsed}s)" >&2
+            exit 1
+          fi
+      - name: run quick-start acceptance flow (sample -> vector -> edit -> approve -> mock records)
+        run: |
+          python3 - <<'PY'
+          import json
+          import time
+          import urllib.request
+          import uuid
+
+          base = "http://127.0.0.1:8080"
+
+          def get_json(path):
+              with urllib.request.urlopen(f"{base}{path}", timeout=10) as resp:
+                  return json.loads(resp.read().decode("utf-8"))
+
+          def post_json(path, payload):
+              data = json.dumps(payload).encode("utf-8")
+              req = urllib.request.Request(
+                  f"{base}{path}",
+                  data=data,
+                  headers={"Content-Type": "application/json"},
+                  method="POST",
+              )
+              with urllib.request.urlopen(req, timeout=15) as resp:
+                  return resp.status, json.loads(resp.read().decode("utf-8"))
+
+          health = get_json("/api/healthz")
+          assert health["ready"] is True and health["mode"] == "mock", health
+
+          samples = get_json("/api/samples")
+          brief = samples[0]["text"]
+          code, created = post_json("/api/runs", {"brief": brief})
+          assert code == 202, (code, created)
+          run_id = created["run_id"]
+
+          def wait_for(statuses, timeout_s=120):
+              deadline = time.monotonic() + timeout_s
+              while time.monotonic() < deadline:
+                  view = get_json(f"/api/runs/{run_id}")
+                  if view["status"] in statuses:
+                      return view
+                  time.sleep(1)
+              raise RuntimeError(f"run {run_id} did not reach {statuses}")
+
+          draft = wait_for({"awaiting_review"})
+          assert draft["retrieval_mode"] == "vector", draft["retrieval_mode"]
+          proposal = draft["proposal"]["proposal"]
+          line = proposal["line_items"][0]
+          edited_items = []
+          for item in proposal["line_items"]:
+              copy = dict(item)
+              if item["id"] == line["id"]:
+                  copy["hours"] = str(item["hours"])
+              edited_items.append(copy)
+          edits = {
+              "scope_items": proposal["scope_items"],
+              "line_items": edited_items,
+              "assumptions": proposal["assumptions"],
+              "risks": proposal["risks"],
+              "exclusions": proposal["exclusions"],
+          }
+          code, review_res = post_json(
+              f"/api/runs/{run_id}/review",
+              {
+                  "expected_version": draft["proposal"]["version"],
+                  "submission_id": uuid.uuid4().hex,
+                  "decision": "approve",
+                  "edits": edits,
+              },
+          )
+          assert code == 200, (code, review_res)
+
+          done = wait_for({"completed"}, timeout_s=120)
+          refs = done["task_refs"]
+          targets = [r["target"] for r in refs]
+          scope_count = len(done["proposal"]["proposal"]["scope_items"])
+          assert targets.count("epic") == 1, targets
+          assert targets.count("issue") == scope_count, targets
+          assert targets.count("deal") == 1, targets
+
+          with urllib.request.urlopen(f"{base}/mock/?run_id={run_id}", timeout=10) as resp:
+              body = resp.read().decode("utf-8")
+              assert resp.status == 200 and run_id in body and "epic" in body
+          print(f"pull-acceptance PASSED for {run_id}: {len(refs)} mock records")
+          PY
+      - name: logs on failure
+        if: failure()
+        run: docker compose logs --tail 200
+      - name: tear down
+        if: always()
+        run: docker compose down -v
